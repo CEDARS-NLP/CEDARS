@@ -10,6 +10,7 @@ from flask import Flask, render_template
 from flask_session import Session
 from loguru import logger
 import rq
+from datetime import timedelta
 from redis import Redis
 
 
@@ -25,6 +26,10 @@ def rq_init_app(cedars_rq):
     cedars_rq.ops_queue = rq.Queue(cedars_rq.config["RQ"]['ops_queue_name'],
                                    connection=cedars_rq.redis,
                                    default_timeout=cedars_rq.config["RQ"]['job_timeout'])
+
+    cedars_rq.scheduler_queue = rq.Queue(cedars_rq.config["RQ"]['scheduler_queue_name'],
+                                         connection=cedars_rq.redis,
+                                         default_timeout=cedars_rq.config["RQ"]['job_timeout'])
 
     cedars_rq.extensions['rq'] = cedars_rq
     return cedars_rq

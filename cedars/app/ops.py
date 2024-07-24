@@ -6,6 +6,7 @@ import re
 import pandas as pd
 import flask
 from dotenv import dotenv_values
+from datetime import timedelta
 from flask import (
     Blueprint, render_template,
     redirect, session, request,
@@ -15,12 +16,12 @@ from datetime import datetime, timezone
 from loguru import logger
 from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
-from rq import Retry, Callback, Queue
-from rq.registry import FailedJobRegistry, FinishedJobRegistry
+from rq import Retry, Callback
 from . import db
 from . import nlpprocessor
 from . import auth
 from .database import minio
+from .utils import get_job_registry, check_task_queue_status
 
 logger.enable(__name__)
 
@@ -97,6 +98,7 @@ def project_details():
                     db.terminate_project()
                     # reset all rq queues
                     flask.current_app.task_queue.empty()
+
                     auth.logout_user()
                     session.clear()
                     flash("Project Terminated.")
@@ -291,6 +293,7 @@ def upload_query():
 
     # TODO: add a javascript confirm box to make sure the user wants to update the query
     if new_query_added:
+        flask.current_app.task_queue.empty()
         db.empty_annotations()
         db.reset_patient_reviewed()
 
@@ -299,7 +302,22 @@ def upload_query():
         session.modified = True
 
     do_nlp_processing()
+    start_queue_monitor()
     return redirect(url_for("ops.get_job_status"))
+
+
+@bp.route("/start_queue_monitor")
+def start_queue_monitor(*args, **kwargs):
+    """
+    Start the queue monitor
+    """
+    flask.current_app.scheduler_queue.enqueue_in(
+        timedelta(seconds=60),
+        check_task_queue_status,
+        description="see if the task queue is empty",
+        on_success=Callback(db.create_post_upload_index),
+        on_failure=Callback(start_queue_monitor),
+    )
 
 
 @bp.route("/start_process")
@@ -336,15 +354,8 @@ def get_job_status():
 
 @bp.route('/queue_stats', methods=['GET'])
 def queue_stats():
-    queue_length = len(flask.current_app.task_queue)
-    failed_job_registry = FailedJobRegistry(queue=flask.current_app.task_queue)
-    failed_jobs = len(failed_job_registry)
-    finished_job_registry = FinishedJobRegistry(queue=flask.current_app.task_queue)
-    successful_jobs = len(finished_job_registry)
-    return flask.jsonify({'queue_length': queue_length,
-                          'failed_jobs': failed_jobs,
-                          'successful_jobs': successful_jobs
-                          })
+    task_job_registry = get_job_registry("task")
+    return flask.jsonify(task_job_registry)
 
 
 @bp.route("/save_adjudications", methods=["GET", "POST"])
@@ -591,7 +602,7 @@ def download_page(job_id=None):
     files = [(obj.object_name.rsplit("/", 1)[-1],
               obj.size,
               (
-                  datetime.now(timezone.utc) - obj.last_modified).seconds//60
+                  datetime.now(timezone.utc) - obj.last_modified).seconds
               ) for obj in minio.list_objects(
                    g.bucket_name,
                    prefix="annotated_files/")]

@@ -29,16 +29,29 @@ def create_ops_worker():
     rq_app = create_rq_app()
     with rq_app.app_context():
         worker = Worker(rq_app.ops_queue,
-                        connection=rq_app.redis,
+                        connection=rq_app.redis
                         )
         worker.work()
 
 
+def create_scheduler_worker():
+    rq_app = create_rq_app()
+    with rq_app.app_context():
+        worker = Worker(rq_app.scheduler_queue,
+                        connection=rq_app.redis
+                        )
+        worker.work(with_scheduler=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Create RQ worker")
-    parser.add_argument("worker", choices=["task", "ops"], help="Worker type")
+    parser.add_argument("worker", choices=["task",
+                                           "ops",
+                                           "scheduler"], help="Worker type")
     args = parser.parse_args()
     if args.worker == "task":
         create_task_worker()
+    elif args.worker == "scheduler":
+        create_scheduler_worker()
     else:
         create_ops_worker()

@@ -180,6 +180,26 @@ services:
         reservations:
           memory: '1g'
           cpus: '1.0'
+  worker-scheduler:
+    image: cedars
+    command: python -m app.make_rq scheduler
+    scale: 1
+    networks:
+      - cedars
+    env_file:
+      - .env
+    profiles:
+      - cpu
+      - gpu
+      - selfhosted   
+    deploy:
+      resources:
+        limits:
+          memory: '2g'
+          cpus: '1.0'
+        reservations:
+          memory: '1g'
+          cpus: '1.0'
     
 volumes:
   data2-1:

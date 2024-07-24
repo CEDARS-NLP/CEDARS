@@ -5,6 +5,7 @@ import spacy
 from spacy.matcher import Matcher
 from loguru import logger
 from . import db
+from .utils import get_job_registry
 
 logger.enable(__name__)
 
@@ -303,9 +304,9 @@ class NlpProcessor:
             else:
                 logger.info(f"Task {task['job_id']} already completed")
 
-        # TODO: find a better way to create index - use queue? and add status?
-        logger.info("jobs in progress: %s", len(list(db.get_tasks_in_progress())))
-        if len(list(db.get_tasks_in_progress())) == 0:
+        task_job_status = get_job_registry("task")
+        logger.info(f"jobs in progress: {task_job_status['queue_length']}")
+        if task_job_status['queue_length'] == 0:
             logger.info("All tasks completed - creating indexes")
             db.create_index("ANNOTATIONS", ["patient_id", "note_id"])
             db.create_index("PINES", [("text_id", {"unique": True})])

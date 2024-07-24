@@ -5,7 +5,6 @@ This file contatins an abstract class for CEDARS to interact with mongodb.
 import os
 from io import BytesIO, StringIO
 import re
-import flask
 from flask import g
 from datetime import datetime
 import requests
@@ -173,6 +172,12 @@ def create_index(collection, index: list):
         else:
             mongo.db[collection].create_index(i)
         logger.info(f"Created index {i} in collection {collection}.")
+
+
+def create_post_upload_index(*args, **kwargs):
+    logger.info("All tasks completed - creating indexes")
+    create_index("ANNOTATIONS", ["patient_id", "note_id"])
+    create_index("PINES", [("text_id", {"unique": True})])
 
 
 # Insert functions
@@ -584,7 +589,9 @@ def get_patient_annotation_ids(p_id, reviewed=False, key="_id"):
         annotations (list) : A list of all annotation IDs linked to that patient.
     """
     logger.debug(f"Retriving annotations for patient #{p_id} from database.")
-    query_filter = {"patient_id": p_id, "isNegated": False, "reviewed": reviewed}
+    query_filter = {"patient_id": p_id,
+                    "isNegated": False,
+                    "reviewed": reviewed}
 
     annotation_ids = mongo.db["ANNOTATIONS"].find(
         query_filter).sort([
@@ -1037,9 +1044,7 @@ def empty_annotations():
     logger.info("Deleting all data in annotations collection.")
     annotations = mongo.db["ANNOTATIONS"]
     annotations.delete_many({})
-
     # also reset the queue
-    flask.current_app.task_queue.empty()
     mongo.db["TASK"].delete_many({})
 
 
