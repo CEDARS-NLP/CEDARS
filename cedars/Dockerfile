@@ -9,10 +9,11 @@ ENV POETRY_NO_INTERACTION=1 \
 
 WORKDIR /
 
-COPY pyproject.toml ./
+COPY pyproject.toml poetry.lock ./
 RUN touch README.md
 
 RUN poetry install --without dev --no-root && rm -rf $POETRY_CACHE_DIR
+
 
 FROM python:3.9-slim as runtime
 
