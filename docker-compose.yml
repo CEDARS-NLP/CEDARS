@@ -96,6 +96,7 @@ services:
   pines:
     build:
       context: ./PINES
+    image: pines
     deploy:
       mode: replicated
       replicas: ${PINES_WORKERS}
@@ -147,8 +148,6 @@ services:
       - cedars
     env_file:
       - .env
-    depends_on:
-      - web
     profiles:
       - cpu
       - gpu
@@ -170,8 +169,6 @@ services:
       - cedars
     env_file:
       - .env
-    depends_on:
-      - web
     profiles:
       - cpu
       - gpu

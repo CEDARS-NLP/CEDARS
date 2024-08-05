@@ -25,4 +25,4 @@ COPY . .
 
 EXPOSE 5001
 
-CMD [ "gunicorn", "app.wsgi:app", "--log-level", "warning" ]
+CMD ["gunicorn", "app.wsgi:app", "--log-level", "warning"]
