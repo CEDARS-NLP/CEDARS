@@ -213,12 +213,15 @@ def token_login():
     if not token:
         return jsonify({"error": "No token provided"}), 400
 
+    # get project info
+    project_info = db.get_info()
+    project_id = project_info["project_id"]
     logger.info(f"Token: {token}")
     logger.info(f"User ID: {user_id}")
-    logger.info(f"Project ID: {os.getenv('CEDARS_PROJECT_ID')}")
+    logger.info(f"Project ID: {project_id}")
     user_data = verify_external_token(token,
                                       user_id=user_id,
-                                      project_id=os.getenv("CEDARS_PROJECT_ID"))
+                                      project_id=project_id)
     logger.info(f"User data: {user_data}")
     if user_data:
         username = user_data["user"].get('email')
