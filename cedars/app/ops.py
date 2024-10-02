@@ -423,7 +423,7 @@ def upload_query():
             return redirect(url_for("ops.upload_query"))
 
     if use_pines:
-        # 
+        # TODO: the option looks confusing, we should make it more clear
         is_pines_available = init_pines_connection(superbio_api_token)
         if is_pines_available is False:
             # PINES could not load successfully

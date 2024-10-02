@@ -26,7 +26,7 @@ def rq_init_app(cedars_rq):
                                    connection=cedars_rq.redis,
                                    default_timeout=cedars_rq.config["RQ"]['operation_timeout'])
 
-    cedars_rq.extensions['rq'] = cedars_rq
+    cedars_rq.extensions['rq'] = cedars_rq  
     return cedars_rq
 
 
