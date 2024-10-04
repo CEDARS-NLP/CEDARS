@@ -172,7 +172,7 @@ def populate_task():
     # Pylint disabled for pointless statement.
     # This statement is used to create a collection.
     task = mongo.db["TASK"]
-    # task.create_index("job_id", unique=True)
+    task.create_index("job_id", unique=True)
     logger.info("Created %s collection.", task.name)
 
 
