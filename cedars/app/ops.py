@@ -660,6 +660,7 @@ def save_adjudications():
             flash("Annotation already reviewed.")
             if session["index"] < session["total_count"] - 1:
                 session["index"] += 1
+                
 
         session.modified = True
 
