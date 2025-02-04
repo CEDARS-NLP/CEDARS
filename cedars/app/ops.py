@@ -212,6 +212,7 @@ def prepare_note(note_info):
     note_info["reviewed"] = False
     note_info["text_id"] = str(note_info["text_id"]).strip()
     note_info["patient_id"] = str(note_info["patient_id"]).strip()
+    
     return note_info
 
 
