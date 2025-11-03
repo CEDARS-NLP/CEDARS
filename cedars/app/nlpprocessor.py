@@ -238,17 +238,24 @@ class NlpProcessor:
             logger.info(f"Processing {docs_with_annotations} documents with PINES")
             self.process_patient_pines(patient_id)
 
-    def process_patient_pines(self, patient_id: str, threshold: float = 0.95) -> None:
+    def process_patient_pines(self, patient_id: str, threshold: float = 0.95, 
+                             prompt: str = None, endpoint_type: str = None) -> None:
         """
         For each patient who are unreviewed,
 
         1. Get all notes for which annotations are present
-        2. Get the predictions for each note and save it in the pines collection
+        2. Get the predictions for each note and save it in the pines/ollama collection
         3. If note prediction is
             a. Below threshold
                 i. Mark all annotation as reviewed
                 ii. Update the patient reviewed status based on all notes reviewed status
-            b. Above threshold: Update the pines database
+            b. Above threshold: Update the predictions database
+            
+        Args:
+            patient_id: ID of patient to process
+            threshold: Score threshold for auto-review (default 0.95)
+            prompt: Optional custom prompt for Ollama endpoint
+            endpoint_type: Force specific endpoint ('pines', 'ollama', or 'auto')
         """
 
         notes = db.get_annotated_notes_for_patient(patient_id)
@@ -258,18 +265,21 @@ class NlpProcessor:
             logger.debug(f"Marked patient {patient_id} as reviewed")
             return
 
-        db.predict_and_save(notes)
+        db.predict_and_save(notes, prompt=prompt, endpoint_type=endpoint_type)
         scores = []
         for note_id in notes:
             score = db.get_note_prediction_from_db(note_id)
             scores.append(score)
             if score < threshold:
                 updated_annots = db.update_annotation_reviewed(note_id)
-                db.mark_note_reviewed(note_id, reviewed_by="PINES")
+                # Use appropriate reviewer name based on endpoint
+                reviewer = endpoint_type.upper() if endpoint_type and endpoint_type != "auto" else "PINES"
+                db.mark_note_reviewed(note_id, reviewed_by=reviewer)
                 logger.info(f"Marked {updated_annots} annotations as reviewed for note {note_id} with score {score}")
 
         if max(scores) < threshold:
-            db.mark_patient_reviewed(patient_id, reviewed_by="PINES")
+            reviewer = endpoint_type.upper() if endpoint_type and endpoint_type != "auto" else "PINES"
+            db.mark_patient_reviewed(patient_id, reviewed_by=reviewer)
             logger.debug(f"Marked patient {patient_id} as reviewed")
 
     def automatic_nlp_processor(self, patient_id=None, **kwargs):

@@ -156,6 +156,31 @@ def get_token_status(superbio_api_token):
     return result
 
 
+def load_ollama_url():
+    '''
+    Loads Ollama endpoint configuration from environment variables.
+    
+    Returns:
+        tuple: (ollama_api_url, ollama_model) or (None, None) if not configured
+    '''
+    ollama_api_url = os.getenv("OLLAMA_API_URL")
+    ollama_model = os.getenv("OLLAMA_MODEL", "llama2")  # Default model
+    
+    if ollama_api_url is not None:
+        try:
+            # Test Ollama server connectivity
+            health_check = requests.get(f'{ollama_api_url.rstrip("/")}/api/tags', timeout=10)
+            if health_check.status_code == 200:
+                logger.info(f"Ollama server available at {ollama_api_url} with model {ollama_model}")
+                return ollama_api_url, ollama_model
+            else:
+                logger.error(f"Ollama server at {ollama_api_url} returned status {health_check.status_code}")
+        except requests.exceptions.RequestException as e:
+            logger.error(f"Could not connect to Ollama server at {ollama_api_url}: {e}")
+    
+    return None, None
+
+
 def kill_pines_api(project_id, superbio_api_token):
     '''
     Shutsdown remote PINES server if it is running.

@@ -24,6 +24,7 @@ from loguru import logger
 from .database import mongo, minio
 from .cedars_enums import ReviewStatus
 from .cedars_enums import log_function_call
+from .api import load_ollama_url
 
 
 fake = Faker()
@@ -1715,6 +1716,152 @@ def get_curr_stats():
 
 # pines functions
 @log_function_call
+def get_ollama_prediction(note: str, prompt: str = None) -> float:
+    """
+    ##### Ollama predictions
+
+    Get prediction from Ollama endpoint. Note text and prompt go in the POST request.
+    
+    Args:
+        note (str): The medical note text to analyze
+        prompt (str): Optional custom prompt. If None, uses default medical classification prompt
+    
+    Returns:
+        float: Prediction score between 0 and 1
+    """
+    ollama_api_url, ollama_model = load_ollama_url()
+    
+    if ollama_api_url is None:
+        raise Exception("Ollama API URL not configured")
+    
+    if prompt is None:
+        prompt = """Analyze the following medical note and determine if it indicates a positive case for the condition being studied. 
+        
+Consider clinical findings, symptoms, diagnoses, and treatment decisions. 
+
+Medical Note:
+{note}
+
+Respond with only a score between 0.0 and 1.0, where:
+- 0.0 = definitely not a positive case
+- 1.0 = definitely a positive case
+
+Score:"""
+    
+    full_prompt = prompt.format(note=note)
+    
+    url = f'{ollama_api_url.rstrip("/")}/api/generate'
+    data = {
+        'model': ollama_model,
+        'prompt': full_prompt,
+        'stream': False,
+        'format': 'json',
+        'options': {
+            'temperature': 0.1,
+            'top_p': 0.9
+        }
+    }
+    
+    log_notes = None
+    try:
+        response = requests.post(url, json=data, timeout=3600)
+        response.raise_for_status()
+        res = response.json()
+        
+        # Extract score from Ollama response
+        response_text = res.get("response", "")
+        
+        # Try to parse as JSON first
+        try:
+            import json
+            parsed_response = json.loads(response_text)
+            if isinstance(parsed_response, dict) and "score" in parsed_response:
+                score = float(parsed_response["score"])
+            else:
+                # Try to extract numeric value from text
+                import re
+                score_match = re.search(r'(\d+\.?\d*)', response_text)
+                if score_match:
+                    score = float(score_match.group(1))
+                    # Normalize if it's a percentage (> 1.0)
+                    if score > 1.0:
+                        score = score / 100.0
+                else:
+                    raise ValueError(f"Could not extract score from response: {response_text}")
+        except (json.JSONDecodeError, ValueError):
+            # Fallback: extract first number found
+            import re
+            score_match = re.search(r'(\d+\.?\d*)', response_text)
+            if score_match:
+                score = float(score_match.group(1))
+                # Normalize if it's a percentage (> 1.0)
+                if score > 1.0:
+                    score = score / 100.0
+            else:
+                logger.warning(f"Could not parse Ollama response: {response_text}")
+                score = 0.5  # Default middle score if parsing fails
+        
+        # Ensure score is within valid range
+        score = max(0.0, min(1.0, score))
+        
+        log_notes = re.sub(r'\d', '*', note[:20])
+        logger.debug(f"Got Ollama prediction for note: {log_notes} with score: {score}")
+        return score
+        
+    except requests.exceptions.RequestException as e:
+        log_notes = re.sub(r'\d', '*', note[:20]) if log_notes is None else log_notes
+        logger.error(f"Failed to get Ollama prediction for note: {log_notes}")
+        raise e
+
+
+@log_function_call
+def get_prediction_unified(note: str, prompt: str = None, endpoint_type: str = None) -> float:
+    """
+    ##### Unified prediction function
+    
+    Routes to either PINES or Ollama endpoint based on configuration priority:
+    1. endpoint_type parameter (if provided)
+    2. Environment variable PREDICTION_ENDPOINT 
+    3. Availability of endpoints (PINES first, then Ollama)
+    
+    Args:
+        note (str): The medical note text to analyze
+        prompt (str): Optional custom prompt for Ollama
+        endpoint_type (str): Force specific endpoint ('pines' or 'ollama')
+    
+    Returns:
+        float: Prediction score between 0 and 1
+    """
+    # Determine which endpoint to use
+    if endpoint_type is None:
+        endpoint_type = os.getenv("PREDICTION_ENDPOINT", "auto").lower()
+    
+    if endpoint_type == "ollama":
+        return get_ollama_prediction(note, prompt)
+    elif endpoint_type == "pines":
+        return get_prediction(note)
+    elif endpoint_type == "auto":
+        # Try PINES first, fallback to Ollama
+        try:
+            pines_url = get_pines_url()
+            if pines_url:
+                return get_prediction(note)
+        except Exception as e:
+            logger.warning(f"PINES endpoint failed, trying Ollama: {e}")
+        
+        # Try Ollama as fallback
+        try:
+            ollama_url, _ = load_ollama_url()
+            if ollama_url:
+                return get_ollama_prediction(note, prompt)
+        except Exception as e:
+            logger.error(f"Both PINES and Ollama endpoints failed: {e}")
+            raise e
+    else:
+        raise ValueError(f"Invalid endpoint_type: {endpoint_type}. Must be 'pines', 'ollama', or 'auto'")
+
+
+@log_function_call
 def get_prediction(note: str) -> float:
     """
     ##### PINES predictions
@@ -1840,11 +1987,21 @@ def get_note_prediction_from_db(note_id: str,
 def predict_and_save(text_ids: Optional[list[str]] = None,
                      note_collection_name: str = "NOTES",
                      pines_collection_name: str = "PINES",
-                     force_update: bool = False) -> None:
+                     force_update: bool = False,
+                     prompt: str = None,
+                     endpoint_type: str = None) -> None:
     """
-    ##### Save PINES predictions
+    ##### Save predictions (PINES or Ollama)
 
-    Predict and save the predictions for the given text_ids.
+    Predict and save the predictions for the given text_ids using either PINES or Ollama endpoint.
+    
+    Args:
+        text_ids: Optional list of specific text IDs to predict
+        note_collection_name: Source collection for notes
+        pines_collection_name: Target collection for predictions
+        force_update: Force re-prediction even if prediction exists
+        prompt: Optional custom prompt for Ollama endpoint
+        endpoint_type: Force specific endpoint ('pines', 'ollama', or 'auto')
     """
     notes_collection = mongo.db[note_collection_name]
     pines_collection = mongo.db[pines_collection_name]
@@ -1858,7 +2015,7 @@ def predict_and_save(text_ids: Optional[list[str]] = None,
         note_id = note.get("text_id")
         if force_update or get_note_prediction_from_db(note_id, pines_collection_name) is None:
             logger.info(f"Predicting for note: {note_id}")
-            prediction = get_prediction(note.get("text"))
+            prediction = get_prediction_unified(note.get("text"), prompt, endpoint_type)
             pines_collection.insert_one({
                 "text_id": note_id,
                 "text": note.get("text"),
