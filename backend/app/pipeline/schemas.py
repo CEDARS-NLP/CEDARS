@@ -1,0 +1,87 @@
+"""Request/response schemas for the agentic pipeline."""
+
+from datetime import datetime
+
+from pydantic import BaseModel
+
+
+# ── EventConfig ──────────────────────────────────────────────────
+
+
+class CreateEventConfigRequest(BaseModel):
+    name: str
+    description: str
+    include_criteria: str
+    exclude_criteria: str
+    search_patterns: dict = {}
+    llm_provider: str
+    llm_model: str
+    llm_api_base: str | None = None
+
+
+class UpdateEventConfigRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    include_criteria: str | None = None
+    exclude_criteria: str | None = None
+    search_patterns: dict | None = None
+    llm_provider: str | None = None
+    llm_model: str | None = None
+    llm_api_base: str | None = None
+    confidence_threshold: float | None = None
+
+
+class EventConfigResponse(BaseModel):
+    id: str
+    project_id: str
+    name: str
+    description: str
+    include_criteria: str
+    exclude_criteria: str
+    search_patterns: dict
+    llm_provider: str
+    llm_model: str
+    llm_api_base: str | None = None
+    confidence_threshold: float | None = None
+    is_committed: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+# ── PipelineRun ──────────────────────────────────────────────────
+
+
+class PipelineRunResponse(BaseModel):
+    id: str
+    project_id: str
+    event_config_id: str
+    run_type: str
+    status: str
+    config_snapshot: dict
+    sample_size: int | None = None
+    total_patients: int
+    is_cancelled: bool
+    result_summary: dict | None = None
+    error_message: str | None = None
+    created_by: str
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    created_at: datetime
+
+
+# ── PatientTask ──────────────────────────────────────────────────
+
+
+class PatientTaskResponse(BaseModel):
+    id: int
+    pipeline_run_id: str
+    patient_id: str
+    status: str
+    notes_searched: int
+    notes_matched: int
+    finding_label: str | None = None
+    finding_reasoning: str | None = None
+    predicted_score: float | None = None
+    error_message: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
