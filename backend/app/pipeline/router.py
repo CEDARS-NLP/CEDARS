@@ -131,3 +131,37 @@ async def commit_event_config_endpoint(
     if not config:
         raise HTTPException(status_code=404, detail="Event configuration not found")
     return config
+
+
+@router.post("/events/{event_id}/generate-patterns", response_model=EventConfigResponse)
+async def generate_patterns_endpoint(
+    project_id: str,
+    event_id: str,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(require_project_role("admin")),
+):
+    from app.pipeline.pattern_generator import generate_search_patterns
+
+    config = await get_event_config(session, project_id, event_id)
+    if not config:
+        raise HTTPException(status_code=404, detail="Event configuration not found")
+    if config.is_committed:
+        raise HTTPException(status_code=400, detail="Cannot regenerate patterns for a committed configuration")
+
+    try:
+        patterns = await generate_search_patterns(
+            event_name=config.name,
+            description=config.description,
+            include_criteria=config.include_criteria,
+            exclude_criteria=config.exclude_criteria,
+            llm_provider=config.llm_provider,
+            llm_model=config.llm_model,
+            llm_api_base=config.llm_api_base,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+    updated = await update_event_config(
+        session, project_id, event_id, search_patterns=patterns
+    )
+    return updated
