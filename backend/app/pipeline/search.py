@@ -5,9 +5,8 @@ with character offsets for highlighting. No LLM calls — pure compute.
 """
 
 import logging
-import multiprocessing
 import re
-from concurrent.futures import ProcessPoolExecutor, TimeoutError as FuturesTimeoutError
+import signal
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
@@ -44,41 +43,36 @@ def _keyword_matches(text: str, keywords: list[str]) -> list[tuple[int, int, str
     return results
 
 
-def _do_regex_search(args: tuple[str, str]) -> list[tuple[int, int]]:
-    """Execute regex search in a subprocess (must be top-level for pickling)."""
-    pattern, text = args
-    compiled = re.compile(pattern, re.IGNORECASE)
-    return [(m.start(), m.end()) for m in compiled.finditer(text)]
+class _RegexTimeout(Exception):
+    pass
+
+
+def _timeout_handler(signum, frame):
+    raise _RegexTimeout()
 
 
 def _regex_matches_with_timeout(
-    text: str, pattern: str, timeout: float = REGEX_TIMEOUT_SECONDS
+    text: str, pattern: str, timeout: int = REGEX_TIMEOUT_SECONDS
 ) -> list[tuple[int, int]]:
     """Run a regex with timeout protection against catastrophic backtracking.
 
-    Uses a subprocess via ProcessPoolExecutor so the GIL doesn't prevent
-    timeout from working on CPU-bound regex patterns.
+    Uses signal.alarm (SIGALRM) on Unix to interrupt long-running regex.
     """
-    ctx = multiprocessing.get_context("fork")
-    executor = ProcessPoolExecutor(max_workers=1, mp_context=ctx)
-    future = executor.submit(_do_regex_search, (pattern, text))
+    old_handler = signal.signal(signal.SIGALRM, _timeout_handler)
+    signal.alarm(timeout)
     try:
-        result = future.result(timeout=timeout)
-    except FuturesTimeoutError:
+        compiled = re.compile(pattern, re.IGNORECASE)
+        results = [(m.start(), m.end()) for m in compiled.finditer(text)]
+    except _RegexTimeout:
         logger.warning("Regex timed out after %ss: %s", timeout, pattern[:100])
-        executor.shutdown(wait=False, cancel_futures=True)
         return []
     except re.error as e:
         logger.warning("Invalid regex pattern: %s — %s", pattern, e)
-        executor.shutdown(wait=False)
         return []
-    except Exception as e:
-        logger.warning("Regex execution failed: %s — %s", pattern, e)
-        executor.shutdown(wait=False)
-        return []
-    else:
-        executor.shutdown(wait=False)
-        return result
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old_handler)
+    return results
 
 
 def _has_exclusion_match(text: str, exclusion_patterns: list[str]) -> bool:

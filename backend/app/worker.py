@@ -38,13 +38,20 @@ async def run_prediction_job(ctx: dict, project_id: str, job_db_id: str) -> dict
     return await execute_prediction_job(project_id, job_db_id)
 
 
+async def run_pipeline_job(ctx: dict, pipeline_run_id: str) -> dict:
+    """ARQ task: execute a pipeline run (search + classify per patient)."""
+    from app.jobs.pipeline import execute_pipeline_run
+
+    return await execute_pipeline_run(pipeline_run_id)
+
+
 async def run_export_job(ctx: dict, project_id: str, job_db_id: str) -> dict:
     """ARQ task: generate export. (Placeholder)"""
     return {"status": "not_implemented"}
 
 
 class WorkerSettings:
-    functions = [run_nlp_job, run_prediction_job, run_export_job]
+    functions = [run_nlp_job, run_prediction_job, run_pipeline_job, run_export_job]
     redis_settings = parse_redis_settings()
     max_jobs = 10
     job_timeout = 3600

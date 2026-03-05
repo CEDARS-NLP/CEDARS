@@ -85,3 +85,17 @@ class PatientTaskResponse(BaseModel):
     error_message: str | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
+
+
+class RunSampleRequest(BaseModel):
+    sample_size: int = 50
+
+
+class RunStatsResponse(BaseModel):
+    total: int
+    queued: int
+    processing: int
+    completed: int
+    failed: int
+    skipped: int
+    progress_pct: int
