@@ -94,9 +94,10 @@ async def run_bulk_predictions(
             matched_tokens=",".join(sentence.matched_tokens) if sentence.matched_tokens else "",
             is_negated=sentence.is_negated,
             predicted_score=prediction.score if prediction else None,
-            predicted_label=prediction.label if prediction else None,
+            predicted_label=str(prediction.label) if prediction and prediction.label is not None else None,
             predictor_model=prediction.model if prediction else "",
             reasoning=prediction.reasoning if prediction else "",
+            review_status=ReviewStatus.UNREVIEWED,
         )
         session.add(annotation)
         stats["annotations_created"] += 1

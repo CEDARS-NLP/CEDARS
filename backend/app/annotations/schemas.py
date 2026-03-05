@@ -9,19 +9,32 @@ class AnnotationResponse(BaseModel):
     id: str
     project_id: str
     patient_id: str
-    note_id: str
-    sentence_id: str
-    sentence_text: str
-    matched_tokens: str
-    is_negated: bool
-    predicted_score: float | None
-    predicted_label: int | None
-    predictor_model: str
-    reasoning: str
+
+    # Pipeline linkage (new)
+    pipeline_run_id: str | None = None
+    patient_task_id: int | None = None
+
+    # Legacy sentence linkage (optional for pipeline annotations)
+    note_id: str | None = None
+    sentence_id: str | None = None
+    sentence_text: str | None = None
+    matched_tokens: str = ""
+    is_negated: bool = False
+
+    # Prediction result
+    predicted_score: float | None = None
+    predicted_label: str | None = None
+    predicted_reasoning: str | None = None
+    predictor_model: str = ""
+    reasoning: str = ""
+
+    # Human review
     review_status: str
-    reviewed_by: str | None
-    reviewed_at: datetime | None
-    event_date: datetime | None
+    reviewer_label: str | None = None
+    reviewer_notes: str | None = None
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = None
+    event_date: datetime | None = None
     created_at: datetime
 
 
