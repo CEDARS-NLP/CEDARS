@@ -7,12 +7,18 @@ from app.auth.models import User
 from app.common.database import get_session
 from app.dependencies import require_project_role
 from app.pipeline.schemas import (
+    CommitEventConfigRequest,
     CreateEventConfigRequest,
     EventConfigResponse,
     PatientTaskResponse,
     PipelineRunResponse,
+    ReviewNextResponse,
+    ReviewProgress,
+    RunMetricsResponse,
     RunSampleRequest,
     RunStatsResponse,
+    SubmitReviewRequest,
+    SubmitReviewResponse,
     UpdateEventConfigRequest,
 )
 from app.pipeline.service import (
@@ -124,11 +130,15 @@ async def delete_event_config_endpoint(
 async def commit_event_config_endpoint(
     project_id: str,
     event_id: str,
+    body: CommitEventConfigRequest | None = None,
     session: AsyncSession = Depends(get_session),
     _current_user: User = Depends(require_project_role("admin")),
 ):
+    threshold = body.confidence_threshold if body else None
     try:
-        config = await commit_event_config(session, project_id, event_id)
+        config = await commit_event_config(
+            session, project_id, event_id, confidence_threshold=threshold,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -287,6 +297,41 @@ async def cancel_run_endpoint(
     return run
 
 
+@router.get("/runs/{run_id}/metrics", response_model=RunMetricsResponse)
+async def get_run_metrics_endpoint(
+    project_id: str,
+    run_id: str,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(require_project_role("admin", "annotator", "viewer")),
+):
+    from app.pipeline.orchestrator import get_run
+    from app.pipeline.service import compute_run_metrics
+
+    run = await get_run(session, project_id, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Pipeline run not found")
+    return await compute_run_metrics(session, run_id)
+
+
+@router.get("/runs/{run_id}/tasks/{task_id}", response_model=PatientTaskResponse)
+async def get_task_endpoint(
+    project_id: str,
+    run_id: str,
+    task_id: int,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(require_project_role("admin", "annotator", "viewer")),
+):
+    from app.pipeline.orchestrator import get_run, get_task
+
+    run = await get_run(session, project_id, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Pipeline run not found")
+    task = await get_task(session, run_id, task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Patient task not found")
+    return task
+
+
 @router.post("/runs/{run_id}/retry-failed")
 async def retry_failed_endpoint(
     project_id: str,
@@ -304,6 +349,71 @@ async def retry_failed_endpoint(
     # Re-start execution if tasks were retried
     if result["retried_count"] > 0:
         await _start_pipeline_execution(session, run_id)
+    return result
+
+
+@router.post("/runs/{run_id}/retry-stalled")
+async def retry_stalled_endpoint(
+    project_id: str,
+    run_id: str,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(require_project_role("admin")),
+):
+    from app.pipeline.orchestrator import retry_stalled_tasks
+
+    try:
+        result = await retry_stalled_tasks(session, project_id, run_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+    if result["retried_count"] > 0:
+        await _start_pipeline_execution(session, run_id)
+    return result
+
+
+# ── Review ──────────────────────────────────────────────────────
+
+
+@router.get("/runs/{run_id}/review/progress", response_model=ReviewProgress)
+async def get_review_progress_endpoint(
+    project_id: str,
+    run_id: str,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(require_project_role("admin", "annotator", "viewer")),
+):
+    from app.pipeline.review_service import get_review_progress
+
+    return await get_review_progress(session, run_id)
+
+
+@router.get("/runs/{run_id}/review/next", response_model=ReviewNextResponse | None)
+async def get_next_for_review_endpoint(
+    project_id: str,
+    run_id: str,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(require_project_role("admin", "annotator")),
+):
+    from app.pipeline.review_service import get_next_for_review
+
+    return await get_next_for_review(session, run_id)
+
+
+@router.post("/runs/{run_id}/review/{annotation_id}", response_model=SubmitReviewResponse)
+async def submit_review_endpoint(
+    project_id: str,
+    run_id: str,
+    annotation_id: str,
+    body: SubmitReviewRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(require_project_role("admin", "annotator")),
+):
+    from app.pipeline.review_service import submit_review
+
+    result = await submit_review(
+        session, annotation_id, body.action, current_user.id, body.reviewer_label,
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Annotation not found")
     return result
 
 
