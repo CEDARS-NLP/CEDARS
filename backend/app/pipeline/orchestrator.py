@@ -1,8 +1,7 @@
 """Pipeline run orchestration — dispatch, cancel, retry, stats."""
 
-import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -194,7 +193,7 @@ async def get_run_stats(
         .group_by(PatientTask.status)
     )
     rows = (await session.execute(stmt)).all()
-    counts = {s.value: c for s, c in rows}
+    counts = {s.value.lower(): c for s, c in rows}
     total = sum(counts.values())
     completed = counts.get("completed", 0)
     return {
@@ -220,6 +219,54 @@ async def list_tasks(
         stmt = stmt.where(PatientTask.status == status_filter)
     stmt = stmt.order_by(PatientTask.id).offset(offset).limit(limit)
     return list((await session.execute(stmt)).scalars().all())
+
+
+async def get_task(
+    session: AsyncSession,
+    run_id: str,
+    task_id: int,
+) -> PatientTask | None:
+    """Get a single PatientTask by ID, scoped to a run."""
+    stmt = select(PatientTask).where(
+        PatientTask.id == task_id,
+        PatientTask.pipeline_run_id == run_id,
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def retry_stalled_tasks(
+    session: AsyncSession,
+    project_id: str,
+    run_id: str,
+    *,
+    stalled_minutes: int = 10,
+) -> dict:
+    """Re-queue tasks stuck in 'processing' for longer than stalled_minutes."""
+    run = await _get_run(session, project_id, run_id)
+    if not run:
+        raise ValueError("Pipeline run not found")
+
+    cutoff = datetime.now(UTC) - timedelta(minutes=stalled_minutes)
+    stmt = select(PatientTask).where(
+        PatientTask.pipeline_run_id == run_id,
+        PatientTask.status == PatientTaskStatus.PROCESSING,
+        PatientTask.started_at < cutoff,
+    )
+    stalled = list((await session.execute(stmt)).scalars().all())
+
+    for task in stalled:
+        task.status = PatientTaskStatus.QUEUED
+        task.error_message = f"Stalled: was processing for >{stalled_minutes}min"
+        task.started_at = None
+        task.completed_at = None
+
+    if stalled:
+        run.status = PipelineRunStatus.QUEUED
+        run.completed_at = None
+        session.add(run)
+
+    await session.commit()
+    return {"retried_count": len(stalled)}
 
 
 def _config_snapshot(config: EventConfig) -> dict:

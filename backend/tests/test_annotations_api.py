@@ -199,7 +199,7 @@ class TestAnnotationReview:
         assert resp.status_code == 200
         annotations = resp.json()
         assert len(annotations) > 0
-        assert all(a["review_status"] == "unreviewed" for a in annotations)
+        assert all(a["review_status"] == "UNREVIEWED" for a in annotations)
 
     async def test_get_stats(self, client):
         pid = await self._setup_with_annotations(client)
@@ -214,7 +214,7 @@ class TestAnnotationReview:
         pid = await self._setup_with_annotations(client)
         resp = await client.get(f"/api/v1/projects/{pid}/annotations/next")
         assert resp.status_code == 200
-        assert resp.json()["review_status"] == "unreviewed"
+        assert resp.json()["review_status"] == "UNREVIEWED"
 
     async def test_review_annotation(self, client):
         pid = await self._setup_with_annotations(client)
@@ -230,7 +230,7 @@ class TestAnnotationReview:
         )
         assert resp.status_code == 200
         data = resp.json()
-        assert data["annotation"]["review_status"] == "reviewed"
+        assert data["annotation"]["review_status"] == "REVIEWED"
         assert data["skipped_count"] == 0
 
     async def test_skip_annotation(self, client):
@@ -244,7 +244,7 @@ class TestAnnotationReview:
             json={},
         )
         assert resp.status_code == 200
-        assert resp.json()["review_status"] == "skipped"
+        assert resp.json()["review_status"] == "SKIPPED"
 
     async def test_review_with_event_date(self, client):
         pid = await self._setup_with_annotations(client)
@@ -258,7 +258,7 @@ class TestAnnotationReview:
         )
         assert resp.status_code == 200
         data = resp.json()
-        assert data["annotation"]["review_status"] == "reviewed"
+        assert data["annotation"]["review_status"] == "REVIEWED"
         assert data["annotation"]["event_date"] is not None
 
     async def test_annotation_context(self, client):
@@ -362,7 +362,7 @@ class TestPatientReview:
         )
         assert resp.status_code == 200
         data = resp.json()
-        assert data["annotation"]["review_status"] == "reviewed"
+        assert data["annotation"]["review_status"] == "REVIEWED"
         assert data["annotation"]["event_date"] is not None
         # Should have skipped some annotations
         assert data["skipped_count"] >= 1
@@ -426,7 +426,7 @@ class TestPatientReview:
         assert resp.status_code == 200
         data = resp.json()
         assert data["annotation"]["event_date"] is None
-        assert data["annotation"]["review_status"] == "unreviewed"
+        assert data["annotation"]["review_status"] == "UNREVIEWED"
         assert data["reverted_count"] >= 1
 
     async def test_unlock_patient(self, client):
@@ -478,7 +478,7 @@ class TestPatientReview:
 
         # Review all annotations
         for ann in annotations:
-            if ann["review_status"] == "unreviewed":
+            if ann["review_status"] == "UNREVIEWED":
                 await client.post(
                     f"/api/v1/projects/{pid}/annotations/{ann['id']}/review",
                     json={},
