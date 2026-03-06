@@ -99,3 +99,68 @@ class RunStatsResponse(BaseModel):
     failed: int
     skipped: int
     progress_pct: int
+
+
+class RunMetricsResponse(BaseModel):
+    total_reviewed: int
+    tp: int
+    fp: int
+    fn: int
+    tn: int
+    precision: float | None = None
+    recall: float | None = None
+    f1: float | None = None
+    suggested_threshold: float | None = None
+    score_distribution: list[dict] = []
+
+
+class CommitEventConfigRequest(BaseModel):
+    confidence_threshold: float | None = None
+
+
+# ── Review ──────────────────────────────────────────────────────
+
+
+class EvidenceDetail(BaseModel):
+    note_id: str
+    note_text_id: str | None = None
+    note_date: str | None = None
+    text: str
+    start_pos: int
+    end_pos: int
+    match_source: str
+    match_pattern: str | None = None
+    full_note_text: str | None = None
+
+
+class AnnotationForReview(BaseModel):
+    id: str
+    patient_id: str
+    predicted_label: str | None = None
+    predicted_score: float | None = None
+    predicted_reasoning: str | None = None
+    review_status: str
+
+
+class ReviewProgress(BaseModel):
+    total: int
+    reviewed: int
+    pending: int
+    skipped: int
+
+
+class ReviewNextResponse(BaseModel):
+    annotation: AnnotationForReview
+    evidence: list[EvidenceDetail]
+    progress: ReviewProgress
+
+
+class SubmitReviewRequest(BaseModel):
+    action: str  # "confirm", "reject", "skip"
+    reviewer_label: str | None = None  # optional override for reject
+
+
+class SubmitReviewResponse(BaseModel):
+    annotation_id: str
+    review_status: str
+    reviewer_label: str | None = None
