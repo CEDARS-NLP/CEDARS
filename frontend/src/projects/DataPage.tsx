@@ -329,8 +329,41 @@ export default function DataPage() {
     }
 
     try {
-      const text = await file.text();
-      const columns = ext === "csv" ? parseCSVHeaders(text) : parseJSONHeaders(text);
+      // Only read first 64 KB for header/preview detection (handles multi-GB files)
+      const PREVIEW_BYTES = 64 * 1024;
+      const slice = file.slice(0, PREVIEW_BYTES);
+      const text = await slice.text();
+
+      let columns: string[] = [];
+      let preview: Record<string, string>[] = [];
+
+      if (ext === "csv") {
+        columns = parseCSVHeaders(text);
+        const lines = text.split(/\r?\n/).filter(Boolean);
+        preview = lines.slice(1, 4).map((line) => {
+          const values = line.split(",").map((v) => v.trim().replace(/^["']|["']$/g, ""));
+          const row: Record<string, string> = {};
+          columns.forEach((h, i) => { row[h] = values[i] || ""; });
+          return row;
+        });
+      } else {
+        // For JSON, try the slice first; fall back to larger read if truncated
+        columns = parseJSONHeaders(text);
+        if (columns.length === 0 && file.size > PREVIEW_BYTES) {
+          const largerSlice = file.slice(0, 1024 * 1024);
+          const largerText = await largerSlice.text();
+          columns = parseJSONHeaders(largerText);
+        }
+        try {
+          const data = JSON.parse(text);
+          const records = Array.isArray(data) ? data : data?.records || [];
+          preview = records.slice(0, 3).map((r: Record<string, unknown>) => {
+            const row: Record<string, string> = {};
+            for (const [k, v] of Object.entries(r)) row[k] = String(v ?? "");
+            return row;
+          });
+        } catch { /* truncated JSON is fine — we only need headers */ }
+      }
 
       if (columns.length === 0) {
         setParseError("Could not detect any columns in this file. Check the file format.");
@@ -342,29 +375,6 @@ export default function DataPage() {
       const mapping: Record<string, string> = {};
       for (const field of [...REQUIRED_FIELDS, ...OPTIONAL_FIELDS]) {
         mapping[field.key] = autoMatch(field.key, columns);
-      }
-
-      // Parse a few preview rows
-      let preview: Record<string, string>[] = [];
-      if (ext === "csv") {
-        const lines = text.split(/\r?\n/).filter(Boolean);
-        const headers = parseCSVHeaders(text);
-        preview = lines.slice(1, 4).map((line) => {
-          const values = line.split(",").map((v) => v.trim().replace(/^["']|["']$/g, ""));
-          const row: Record<string, string> = {};
-          headers.forEach((h, i) => { row[h] = values[i] || ""; });
-          return row;
-        });
-      } else {
-        try {
-          const data = JSON.parse(text);
-          const records = Array.isArray(data) ? data : data?.records || [];
-          preview = records.slice(0, 3).map((r: Record<string, unknown>) => {
-            const row: Record<string, string> = {};
-            for (const [k, v] of Object.entries(r)) row[k] = String(v ?? "");
-            return row;
-          });
-        } catch { /* ignore */ }
       }
 
       setPendingFile(file);
