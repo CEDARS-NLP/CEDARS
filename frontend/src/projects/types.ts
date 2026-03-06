@@ -113,6 +113,13 @@ export interface ValidatedPredictor {
   created_at: string;
 }
 
+export interface BackgroundJobStatus {
+  job_id: string;
+  status: string; // "pending" | "running" | "completed" | "failed" | "cancelled"
+  progress: number;
+  result_summary: Record<string, unknown> | null;
+}
+
 export interface PredictionJobStatus {
   job_id: string;
   status: string; // "pending" | "running" | "completed" | "failed" | "cancelled"
@@ -166,6 +173,121 @@ export const EMPTY_FORM: PredictorFormState = {
   include: "",
   exclude: "",
 };
+
+// --- Pipeline (Agentic) types ---
+
+export interface EventConfig {
+  id: string;
+  project_id: string;
+  name: string;
+  description: string;
+  include_criteria: string;
+  exclude_criteria: string;
+  search_patterns: {
+    keywords: string[];
+    regex_patterns: string[];
+    exclusion_patterns: string[];
+  };
+  llm_provider: string;
+  llm_model: string;
+  llm_api_base: string | null;
+  confidence_threshold: number | null;
+  is_committed: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PipelineRun {
+  id: string;
+  project_id: string;
+  event_config_id: string;
+  run_type: "sample" | "full";
+  status: string;
+  config_snapshot: Record<string, unknown>;
+  sample_size: number | null;
+  total_patients: number;
+  is_cancelled: boolean;
+  result_summary: Record<string, unknown> | null;
+  error_message: string | null;
+  created_by: string;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}
+
+export interface PatientTask {
+  id: number;
+  pipeline_run_id: string;
+  patient_id: string;
+  status: string;
+  notes_searched: number;
+  notes_matched: number;
+  finding_label: string | null;
+  finding_reasoning: string | null;
+  predicted_score: number | null;
+  error_message: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export interface RunStats {
+  total: number;
+  queued: number;
+  processing: number;
+  completed: number;
+  failed: number;
+  skipped: number;
+  progress_pct: number;
+}
+
+export interface RunMetrics {
+  total_reviewed: number;
+  tp: number;
+  fp: number;
+  fn: number;
+  tn: number;
+  precision: number | null;
+  recall: number | null;
+  f1: number | null;
+  suggested_threshold: number | null;
+  score_distribution: { score: number; predicted: string; actual: string }[];
+}
+
+// --- Pipeline Review types ---
+
+export interface EvidenceDetail {
+  note_id: string;
+  note_text_id: string | null;
+  note_date: string | null;
+  text: string;
+  start_pos: number;
+  end_pos: number;
+  match_source: string;
+  match_pattern: string | null;
+  full_note_text: string | null;
+}
+
+export interface AnnotationForReview {
+  id: string;
+  patient_id: string;
+  predicted_label: string | null;
+  predicted_score: number | null;
+  predicted_reasoning: string | null;
+  review_status: string;
+}
+
+export interface ReviewProgress {
+  total: number;
+  reviewed: number;
+  pending: number;
+  skipped: number;
+}
+
+export interface ReviewNextResponse {
+  annotation: AnnotationForReview;
+  evidence: EvidenceDetail[];
+  progress: ReviewProgress;
+}
 
 export interface ProjectStats {
   patients: {
