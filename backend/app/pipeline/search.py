@@ -117,6 +117,7 @@ def search_patient_notes(
 
         # Check exclusions first
         if _has_exclusion_match(text, exclusion_patterns):
+            logger.debug("Note %s excluded by exclusion pattern", note_id)
             continue
 
         note_matches: list[SearchMatch] = []

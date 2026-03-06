@@ -9,7 +9,7 @@ Called by ARQ worker or inline (sync fallback). For each patient:
 """
 
 import logging
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -51,64 +51,80 @@ async def execute_pipeline_run(
             return {"error": "Run not found"}
 
         run.status = PipelineRunStatus.RUNNING
-        run.started_at = datetime.now(UTC)
+        run.started_at = datetime.utcnow()
         session.add(run)
         await session.commit()
 
     stats = {"processed": 0, "matched": 0, "errors": 0}
 
-    while True:
-        async with session_factory() as session:
-            # Check cancellation
-            run = await session.get(PipelineRun, pipeline_run_id)
-            if not run or run.is_cancelled:
-                break
-
-            # Claim next queued task
-            stmt = (
-                select(PatientTask)
-                .where(
-                    PatientTask.pipeline_run_id == pipeline_run_id,
-                    PatientTask.status == PatientTaskStatus.QUEUED,
-                )
-                .order_by(PatientTask.id)
-                .limit(1)
-            )
-            task = (await session.execute(stmt)).scalar_one_or_none()
-            if not task:
-                break  # No more tasks
-
-            task.status = PatientTaskStatus.PROCESSING
-            task.started_at = datetime.now(UTC)
-            session.add(task)
-            await session.commit()
-
-        # Process the patient in its own session
-        try:
-            await _process_patient_task(
-                session_factory, run, task.id, stats
-            )
-        except Exception as e:
-            logger.exception("Failed processing patient task %s", task.id)
+    try:
+        while True:
             async with session_factory() as session:
-                task = await session.get(PatientTask, task.id)
-                if task:
-                    task.status = PatientTaskStatus.FAILED
-                    task.error_message = str(e)[:1000]
-                    task.completed_at = datetime.now(UTC)
-                    session.add(task)
-                    await session.commit()
-            stats["errors"] += 1
+                # Check cancellation
+                run = await session.get(PipelineRun, pipeline_run_id)
+                if not run or run.is_cancelled:
+                    break
 
-    # Finalize run
-    async with session_factory() as session:
-        run = await session.get(PipelineRun, pipeline_run_id)
-        if run and run.status == PipelineRunStatus.RUNNING:
-            run.status = PipelineRunStatus.COMPLETED
-            run.completed_at = datetime.now(UTC)
-            run.result_summary = stats
-            session.add(run)
-            await session.commit()
+                # Claim next queued task
+                stmt = (
+                    select(PatientTask)
+                    .where(
+                        PatientTask.pipeline_run_id == pipeline_run_id,
+                        PatientTask.status == PatientTaskStatus.QUEUED,
+                    )
+                    .order_by(PatientTask.id)
+                    .limit(1)
+                )
+                task = (await session.execute(stmt)).scalar_one_or_none()
+                if not task:
+                    break  # No more tasks
+
+                task.status = PatientTaskStatus.PROCESSING
+                task.started_at = datetime.utcnow()
+                session.add(task)
+                await session.commit()
+
+            # Process the patient in its own session
+            try:
+                await _process_patient_task(
+                    session_factory, run, task.id, stats
+                )
+            except Exception as e:
+                logger.exception("Failed processing patient task %s", task.id)
+                async with session_factory() as session:
+                    task = await session.get(PatientTask, task.id)
+                    if task:
+                        task.status = PatientTaskStatus.FAILED
+                        task.error_message = str(e)[:1000]
+                        task.completed_at = datetime.utcnow()
+                        session.add(task)
+                        await session.commit()
+                stats["errors"] += 1
+
+        # Finalize run as completed
+        async with session_factory() as session:
+            run = await session.get(PipelineRun, pipeline_run_id)
+            if run and run.status == PipelineRunStatus.RUNNING:
+                run.status = PipelineRunStatus.COMPLETED
+                run.completed_at = datetime.utcnow()
+                run.result_summary = stats
+                session.add(run)
+                await session.commit()
+    except Exception as e:
+        # Mark run as FAILED on any unhandled error
+        logger.exception("Pipeline run %s failed", pipeline_run_id)
+        try:
+            async with session_factory() as session:
+                run = await session.get(PipelineRun, pipeline_run_id)
+                if run:
+                    run.status = PipelineRunStatus.FAILED
+                    run.error_message = str(e)[:1000]
+                    run.completed_at = datetime.utcnow()
+                    session.add(run)
+                    await session.commit()
+        except Exception:
+            logger.exception("Failed to mark pipeline run %s as FAILED", pipeline_run_id)
+        raise
 
     return stats
 
@@ -120,8 +136,12 @@ async def _process_patient_task(
     stats: dict,
 ) -> None:
     """Process a single patient: search notes, classify matches, create annotation."""
+    # Import all models referenced by Annotation FKs so SQLAlchemy can resolve them
+    from app.auth.models import User  # noqa: F401 — annotations.reviewed_by → users.id
+    from app.projects.models import Project  # noqa: F401 — annotations.project_id → projects.id
+    from app.connectors.models import Note, Patient  # noqa: F401 — annotations.patient_id/note_id
+    from app.nlp.models import Sentence  # noqa: F401 — annotations.sentence_id → sentences.id
     from app.annotations.models import Annotation, ReviewStatus
-    from app.connectors.models import Note
     from app.pipeline.classifier import classify_patient_notes
     from app.pipeline.models import Evidence, PatientTask, PatientTaskStatus
     from app.pipeline.search import search_patient_notes
@@ -151,7 +171,7 @@ async def _process_patient_task(
             task.status = PatientTaskStatus.SKIPPED
             task.finding_label = "no_match"
             task.finding_reasoning = "Patient has no notes."
-            task.completed_at = datetime.now(UTC)
+            task.completed_at = datetime.utcnow()
             session.add(task)
             await session.commit()
             stats["processed"] += 1
@@ -159,20 +179,31 @@ async def _process_patient_task(
 
         # Run deterministic search
         search_patterns = config.get("search_patterns", {})
+        kw = search_patterns.get("keywords", [])
+        rp = search_patterns.get("regex_patterns", [])
+        ep = search_patterns.get("exclusion_patterns", [])
+        logger.info(
+            "Patient %s: %d notes, %d keywords, %d regex, %d exclusion patterns",
+            task.patient_id, len(notes), len(kw), len(rp), len(ep),
+        )
         matches = search_patient_notes(
             notes,
-            keywords=search_patterns.get("keywords", []),
-            regex_patterns=search_patterns.get("regex_patterns", []),
-            exclusion_patterns=search_patterns.get("exclusion_patterns", []),
+            keywords=kw,
+            regex_patterns=rp,
+            exclusion_patterns=ep,
         )
 
         task.notes_matched = len({m.note_id for m in matches})
+        logger.info(
+            "Patient %s: %d matches across %d notes",
+            task.patient_id, len(matches), task.notes_matched,
+        )
 
         if not matches:
             task.status = PatientTaskStatus.COMPLETED
             task.finding_label = "no_match"
             task.finding_reasoning = "No search pattern matches found in notes."
-            task.completed_at = datetime.now(UTC)
+            task.completed_at = datetime.utcnow()
             session.add(task)
             await session.commit()
 
@@ -234,7 +265,7 @@ async def _process_patient_task(
         task.predicted_score = classification.score
         task.token_usage = classification.total_token_usage
         task.status = PatientTaskStatus.COMPLETED
-        task.completed_at = datetime.now(UTC)
+        task.completed_at = datetime.utcnow()
         session.add(task)
 
         # Create annotation
