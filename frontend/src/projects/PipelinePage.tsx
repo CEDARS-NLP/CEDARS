@@ -1,162 +1,83 @@
+import { useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import {
-  Brain,
-  Search,
-  BarChart3,
-  ArrowRight,
-  CheckCircle2,
-} from "lucide-react";
 import { api } from "@/api/client";
 import WorkflowBreadcrumb from "@/components/WorkflowBreadcrumb";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { Predictor, SearchQuery, NlpStats } from "@/projects/types";
+import EventConfigSection from "@/projects/pipeline/EventConfigSection";
+import RunSection from "@/projects/pipeline/RunSection";
+import type { EventConfig, PipelineRun } from "@/projects/types";
 
 export default function PipelinePage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const [selectedConfigId, setSelectedConfigId] = useState<string | null>(null);
 
-  const { data: predictors } = useQuery<Predictor[]>({
-    queryKey: ["predictors", projectId],
-    queryFn: () => api.get<Predictor[]>(`/projects/${projectId}/predictors`),
+  const { data: configs } = useQuery<EventConfig[]>({
+    queryKey: ["event-configs", projectId],
+    queryFn: () => api.get<EventConfig[]>(`/projects/${projectId}/pipeline/events`),
   });
 
-  const { data: queries } = useQuery<SearchQuery[]>({
-    queryKey: ["nlp-queries", projectId],
-    queryFn: () => api.get<SearchQuery[]>(`/projects/${projectId}/nlp/queries`),
+  const { data: runs } = useQuery<PipelineRun[]>({
+    queryKey: ["pipeline-runs", projectId],
+    queryFn: () => api.get<PipelineRun[]>(`/projects/${projectId}/pipeline/runs`),
   });
 
-  const { data: stats } = useQuery<NlpStats>({
-    queryKey: ["nlp-stats", projectId],
-    queryFn: () => api.get<NlpStats>(`/projects/${projectId}/nlp/stats`),
-  });
+  const selectedConfig = configs?.find((c) => c.id === selectedConfigId);
 
-  const activePredictor = predictors?.find((p) => p.is_active);
+  // Find latest completed run for the selected config (for metrics)
+  const completedRun = runs
+    ?.filter(
+      (r) => r.event_config_id === selectedConfigId && r.status.toLowerCase() === "completed"
+    )
+    .sort(
+      (a, b) =>
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    )[0];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <WorkflowBreadcrumb currentStep="pipeline" projectId={projectId!} />
 
       <div>
-        <h2 className="text-lg font-semibold text-foreground">Pipeline Status</h2>
+        <h2 className="text-lg font-semibold text-foreground">
+          Agentic Pipeline
+        </h2>
         <p className="text-sm text-muted-foreground">
-          Read-only overview of NLP queries and predictor configuration.{" "}
-          <Link
-            to={`/projects/${projectId}/evaluation`}
-            className="inline-flex items-center gap-1 text-accent hover:underline"
-          >
-            Edit in Evaluation
-            <ArrowRight className="h-3 w-3" />
-          </Link>
+          Define clinical events, generate search patterns, run the pipeline on
+          patient data, and review metrics.
         </p>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        {/* Active search queries */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Search className="h-4 w-4" />
-              Search Queries
-              {queries && (
-                <span className="text-sm font-normal text-muted-foreground">
-                  ({queries.length})
-                </span>
-              )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {queries && queries.length > 0 ? (
-              <div className="space-y-1.5">
-                {queries.map((q) => (
-                  <div
-                    key={q.id}
-                    className="flex items-center gap-2 text-sm"
-                  >
-                    <code className="rounded bg-muted px-1.5 py-0.5 text-xs">
-                      {q.query}
-                    </code>
-                    {q.name && (
-                      <span className="text-xs text-muted-foreground">({q.name})</span>
-                    )}
-                    {!q.is_active && (
-                      <span className="text-xs text-muted-foreground">(inactive)</span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">No search queries configured.</p>
-            )}
-          </CardContent>
-        </Card>
+      {/* 1. Event Configurations — always visible */}
+      <EventConfigSection
+        projectId={projectId!}
+        selectedConfigId={selectedConfigId}
+        onSelectConfig={setSelectedConfigId}
+      />
 
-        {/* Active predictor */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Brain className="h-4 w-4" />
-              Active Predictor
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {activePredictor ? (
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-foreground">{activePredictor.name}</span>
-                  <span className="flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent dark:bg-accent/20">
-                    <CheckCircle2 className="h-3 w-3" />
-                    Active
-                  </span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {activePredictor.predictor_type.toUpperCase()}
-                  {activePredictor.predictor_type === "llm" &&
-                    ` \u00b7 ${(activePredictor.config as Record<string, string>).provider || ""}/${(activePredictor.config as Record<string, string>).model || ""}`}
-                </p>
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">No active predictor.</p>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+      {/* 2. Run Section — visible when a config is selected */}
+      {selectedConfig && (
+        <>
+          <hr className="border-border" />
+          <RunSection projectId={projectId!} config={selectedConfig} />
+        </>
+      )}
 
-      {/* NLP stats */}
-      {stats && (
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <BarChart3 className="h-4 w-4" />
-              NLP Statistics
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-2 gap-y-2 text-sm sm:grid-cols-5">
-              <div>
-                <span className="text-muted-foreground">Total notes</span>
-                <p className="font-medium">{stats.total_notes}</p>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Processed</span>
-                <p className="font-medium">{stats.processed_notes}</p>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Sentences</span>
-                <p className="font-medium">{stats.total_sentences}</p>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Targets</span>
-                <p className="font-medium text-emerald-600 dark:text-emerald-400">
-                  {stats.target_sentences}
-                </p>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Negated</span>
-                <p className="font-medium">{stats.negated_sentences}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+      {/* 3. Link to review — visible when a completed run exists */}
+      {selectedConfig && completedRun && (
+        <>
+          <hr className="border-border" />
+          <div className="flex items-center gap-3">
+            <p className="text-sm text-muted-foreground">
+              Run completed with {completedRun.total_patients} patients.
+            </p>
+            <Link
+              to={`/projects/${projectId}/evaluation`}
+              className="text-sm font-medium text-primary hover:underline"
+            >
+              Review Results →
+            </Link>
+          </div>
+        </>
       )}
     </div>
   );
