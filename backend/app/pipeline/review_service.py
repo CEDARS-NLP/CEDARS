@@ -152,7 +152,7 @@ async def submit_review(
     annotation.reviewed_at = now
 
     session.add(annotation)
-    await session.flush()
+    await session.commit()
 
     return {
         "annotation_id": annotation.id,
