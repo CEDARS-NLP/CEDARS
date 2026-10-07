@@ -18,11 +18,15 @@ Parameters:
 
   ModelS3Path:
     Type: String
-    Default: s3://impactvte-20241126180226478700000001/models/mets-mbert-8k-cedars/
-    Description: Path to BERT model stored on S3
-    AllowedValues:
-      - s3://pines-models-storage/models/bert-tiny/
-      - s3://impactvte-20241126180226478700000001/models/mets-mbert-8k-cedars/
+    Description: S3 path to the BERT model, for example s3://pines-models-storage/models/bert-tiny/ or s3://<your-bucket>/models/mets-mbert-8k-cedars/
+
+  OwnerEmail:
+    Type: String
+    Description: Value of the owner-email tag on every resource
+
+  CostCenter:
+    Type: String
+    Description: Value of the cost-center tag on every resource
 
 Resources:
   # -----------------------
@@ -36,9 +40,9 @@ Resources:
       MessageRetentionPeriod: 86400
       Tags:
         - Key: cost-center
-          Value: '99424'
+          Value: !Ref CostCenter
         - Key: owner-email
-          Value: manthas@mskcc.org
+          Value: !Ref OwnerEmail
         - Key: resource-name
           Value: InferenceQueue
 
@@ -50,9 +54,9 @@ Resources:
       MessageRetentionPeriod: 86400
       Tags:
         - Key: cost-center
-          Value: '99424'
+          Value: !Ref CostCenter
         - Key: owner-email
-          Value: manthas@mskcc.org
+          Value: !Ref OwnerEmail
         - Key: resource-name
           Value: ResponseQueue
 
@@ -86,9 +90,9 @@ Resources:
           CidrIp: 0.0.0.0/0
       Tags:
         - Key: cost-center
-          Value: '99424'
+          Value: !Ref CostCenter
         - Key: owner-email
-          Value: manthas@mskcc.org
+          Value: !Ref OwnerEmail
         - Key: resource-name
           Value: WebServerSecurityGroup
 
@@ -111,9 +115,9 @@ Resources:
   #    PermissionsBoundary: arn:aws:iam::${AWS::AccountId}:policy/AutomationOrUserServiceRolePermissions
   #    Tags:
   #      - Key: cost-center
-  #        Value: '99424'
+  #        Value: !Ref CostCenter
   #      - Key: owner-email
-  #        Value: manthas@mskcc.org
+  #        Value: !Ref OwnerEmail
   #      - Key: resource-name
   #        Value: userServiceRoleCedarsWebApp
 
@@ -121,7 +125,7 @@ Resources:
   #  Type: AWS::IAM::InstanceProfile
   #  Properties:
   #    Roles:
-  #      - arn:aws:iam::730335493184:role/userServiceRoleCedarsWebApp
+  #      - !Sub 'arn:aws:iam::${AWS::AccountId}:role/userServiceRoleCedarsWebApp'
 
   # -----------------------
   # Web Server EC2
@@ -131,7 +135,7 @@ Resources:
     Properties:
       ImageId: !Sub '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}'
       InstanceType: !Ref WebServerInstanceType
-      IamInstanceProfile: arn:aws:iam::730335493184:instance-profile/userServiceRoleCedarsWebApp
+      IamInstanceProfile: !Sub 'arn:aws:iam::${AWS::AccountId}:instance-profile/userServiceRoleCedarsWebApp'
       BlockDeviceMappings:
         - DeviceName: /dev/xvda
           Ebs:
@@ -142,9 +146,9 @@ Resources:
         - !Ref WebServerSecurityGroup
       Tags:
         - Key: cost-center
-          Value: '99424'
+          Value: !Ref CostCenter
         - Key: owner-email
-          Value: manthas@mskcc.org
+          Value: !Ref OwnerEmail
         - Key: resource-name
           Value: WebServer
       UserData: !Base64
@@ -268,9 +272,9 @@ Resources:
   #    PermissionsBoundary: arn:aws:iam::${AWS::AccountId}:policy/AutomationOrUserServiceRolePermissions
   #    Tags:
   #      - Key: cost-center
-  #        Value: '99424'
+  #        Value: !Ref CostCenter
   #      - Key: owner-email
-  #        Value: manthas@mskcc.org
+  #        Value: !Ref OwnerEmail
   #      - Key: resource-name
   #        Value: userServiceRoleBERTInferenceInstance
 
@@ -296,9 +300,9 @@ Resources:
           CidrIp: 0.0.0.0/0
       Tags:
         - Key: cost-center
-          Value: '99424'
+          Value: !Ref CostCenter
         - Key: owner-email
-          Value: manthas@mskcc.org
+          Value: !Ref OwnerEmail
         - Key: resource-name
           Value: WebServerSecurityGroup
 
@@ -311,7 +315,7 @@ Resources:
         SecurityGroupIds:
           - !Ref SQSBERTSecurityGroup
         IamInstanceProfile:
-          Arn: arn:aws:iam::730335493184:instance-profile/userServiceRoleBERTInferenceInstance
+          Arn: !Sub 'arn:aws:iam::${AWS::AccountId}:instance-profile/userServiceRoleBERTInferenceInstance'
         BlockDeviceMappings:
           - DeviceName: /dev/xvda # Root volume (use /dev/sda1 for some AMIs)
             Ebs:
@@ -381,10 +385,10 @@ Resources:
         Version: !GetAtt SQSBERTLaunchTemplate.LatestVersionNumber
       Tags:
         - Key: cost-center
-          Value: '99424'
+          Value: !Ref CostCenter
           PropagateAtLaunch: true
         - Key: owner-email
-          Value: manthas@mskcc.org
+          Value: !Ref OwnerEmail
           PropagateAtLaunch: true
         - Key: resource-name
           Value: SQSBERTAutoScalingGroup
@@ -418,9 +422,9 @@ Resources:
         - !Ref SQSBERTScaleUpPolicy
       Tags:
         - Key: cost-center
-          Value: '99424'
+          Value: !Ref CostCenter
         - Key: owner-email
-          Value: manthas@mskcc.org
+          Value: !Ref OwnerEmail
         - Key: resource-name
           Value: SQSBERTQueueDepthHigh
 
@@ -449,9 +453,9 @@ Resources:
         - !Ref SQSBERTScaleDownPolicy
       Tags:
         - Key: cost-center
-          Value: '99424'
+          Value: !Ref CostCenter
         - Key: owner-email
-          Value: manthas@mskcc.org
+          Value: !Ref OwnerEmail
         - Key: resource-name
           Value: SQSBERTQueueDepthLow
 

@@ -25,11 +25,7 @@ Parameters:
   
   ModelS3Path:
     Type: String
-    Default: s3://impactvte-20241126180226478700000001/models/mets-mbert-8k-cedars/
-    Description: Path to BERT model stored on S3
-    AllowedValues:
-      - s3://pines-models-storage/models/bert-tiny/
-      - s3://impactvte-20241126180226478700000001/models/mets-mbert-8k-cedars/
+    Description: S3 path to the BERT model, for example s3://pines-models-storage/models/bert-tiny/ or s3://<your-bucket>/models/mets-mbert-8k-cedars/
 
 Resources:
 # -----------------------
