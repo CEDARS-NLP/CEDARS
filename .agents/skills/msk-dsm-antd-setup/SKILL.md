@@ -4,7 +4,6 @@ description: >
   Use this skill to set up the MSK Design System (DSM) in a web project.
   It integrates Ant Design (antd) with the MSK brand theme, design tokens,
   and optional Tailwind 4 support. Supports Next.js, Vite, and CRA projects.
-  Reference: https://antd.prototype.mskcc.org/docs
 ---
 
 # MSK Design System (DSM) Setup Skill
@@ -12,7 +11,7 @@ description: >
 This skill sets up the MSKCC Design System in a web project using Ant Design
 as the component library with MSK brand theming, tokens, and optional Tailwind 4 integration.
 
-**Online documentation:** https://antd.prototype.mskcc.org/docs
+**Online documentation:** the DSM docs site on the MSK network.
 
 ---
 
