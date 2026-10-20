@@ -31,8 +31,8 @@ resource "aws_cloudwatch_log_group" "frontend" {
 }
 
 locals {
-  backend_image  = "${aws_ecr_repository.backend.repository_url}:${var.backend_image_tag}"
-  frontend_image = "${aws_ecr_repository.frontend.repository_url}:${var.frontend_image_tag}"
+  backend_image  = var.backend_image
+  frontend_image = var.frontend_image
 
   # Non-secret environment shared by backend + worker.
   app_environment = [
@@ -65,12 +65,13 @@ resource "aws_ecs_task_definition" "backend" {
   task_role_arn            = local.task_role_arn
 
   container_definitions = jsonencode([{
-    name         = "backend"
-    image        = local.backend_image
-    essential    = true
-    environment  = local.app_environment
-    secrets      = local.app_secrets
-    portMappings = [{ containerPort = 8000, protocol = "tcp" }]
+    name                  = "backend"
+    image                 = local.backend_image
+    repositoryCredentials = { credentialsParameter = aws_secretsmanager_secret.jfrog.arn }
+    essential             = true
+    environment           = local.app_environment
+    secrets               = local.app_secrets
+    portMappings          = [{ containerPort = 8000, protocol = "tcp" }]
     logConfiguration = {
       logDriver = "awslogs"
       options = {
@@ -104,12 +105,13 @@ resource "aws_ecs_task_definition" "worker" {
   task_role_arn            = local.task_role_arn
 
   container_definitions = jsonencode([{
-    name        = "worker"
-    image       = local.backend_image
-    essential   = true
-    command     = ["uv", "run", "arq", "app.worker.WorkerSettings"]
-    environment = local.app_environment
-    secrets     = local.app_secrets
+    name                  = "worker"
+    image                 = local.backend_image
+    repositoryCredentials = { credentialsParameter = aws_secretsmanager_secret.jfrog.arn }
+    essential             = true
+    command               = ["uv", "run", "arq", "app.worker.WorkerSettings"]
+    environment           = local.app_environment
+    secrets               = local.app_secrets
     logConfiguration = {
       logDriver = "awslogs"
       options = {
@@ -131,10 +133,11 @@ resource "aws_ecs_task_definition" "frontend" {
   execution_role_arn       = local.execution_role_arn
 
   container_definitions = jsonencode([{
-    name         = "frontend"
-    image        = local.frontend_image
-    essential    = true
-    portMappings = [{ containerPort = 80, protocol = "tcp" }]
+    name                  = "frontend"
+    image                 = local.frontend_image
+    repositoryCredentials = { credentialsParameter = aws_secretsmanager_secret.jfrog.arn }
+    essential             = true
+    portMappings          = [{ containerPort = 80, protocol = "tcp" }]
     logConfiguration = {
       logDriver = "awslogs"
       options = {
@@ -226,12 +229,13 @@ resource "aws_ecs_task_definition" "migrate" {
   task_role_arn            = local.task_role_arn
 
   container_definitions = jsonencode([{
-    name        = "migrate"
-    image       = local.backend_image
-    essential   = true
-    command     = ["uv", "run", "alembic", "upgrade", "head"]
-    environment = local.app_environment
-    secrets     = local.app_secrets
+    name                  = "migrate"
+    image                 = local.backend_image
+    repositoryCredentials = { credentialsParameter = aws_secretsmanager_secret.jfrog.arn }
+    essential             = true
+    command               = ["uv", "run", "alembic", "upgrade", "head"]
+    environment           = local.app_environment
+    secrets               = local.app_secrets
     logConfiguration = {
       logDriver = "awslogs"
       options = {

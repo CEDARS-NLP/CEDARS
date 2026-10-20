@@ -54,6 +54,7 @@ data "aws_iam_policy_document" "execution_secrets" {
     resources = [
       aws_secretsmanager_secret.db_url.arn,
       aws_secretsmanager_secret.app_secret_key.arn,
+      aws_secretsmanager_secret.jfrog.arn,
     ]
   }
 }

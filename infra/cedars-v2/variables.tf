@@ -85,16 +85,25 @@ variable "route53_zone_id" {
 # Images
 ############################
 
-variable "backend_image_tag" {
-  description = "Image tag (git SHA) for the backend/worker image in ECR"
+variable "backend_image" {
+  description = "Full backend/worker image URI, e.g. mskcc.jfrog.io/cedars-docker-dev-local/cedars-backend:<sha>; set by deploy.yml"
   type        = string
-  default     = "latest"
 }
 
-variable "frontend_image_tag" {
-  description = "Image tag (git SHA) for the frontend image in ECR"
+variable "frontend_image" {
+  description = "Full frontend image URI, e.g. mskcc.jfrog.io/cedars-docker-dev-local/cedars-frontend:<sha>; set by deploy.yml"
   type        = string
-  default     = "latest"
+}
+
+variable "jfrog_cd_user" {
+  description = "JFrog CD service account the tasks pull images with (MSK convention cd-jfrog-<project_key>@mskcc.org)"
+  type        = string
+}
+
+variable "jfrog_cd_token" {
+  description = "JFrog access token for pulling images from mskcc.jfrog.io"
+  type        = string
+  sensitive   = true
 }
 
 ############################

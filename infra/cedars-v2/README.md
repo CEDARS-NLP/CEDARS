@@ -131,14 +131,19 @@ terraform apply            # stands up ECR, Aurora, Redis, S3, exec role, ALB, E
 runs. Image tags below can be set as workspace vars instead of `-var`.)
 
 ```bash
-# 1. Build & push images to the new ECR repos (URLs come from `terraform output`)
+# 1a. Manual deploy (ECR; used for the saml account today). Build for amd64 and
+#     push <sha> and latest (brace the var in zsh: "${REPO}:latest"):
 aws ecr get-login-password --region us-east-1 \
   | docker login --username AWS --password-stdin 180294205688.dkr.ecr.us-east-1.amazonaws.com
-docker build --build-arg GIT_SHA=<sha> -t <backend_repo_url>:<sha> ../../backend  && docker push <backend_repo_url>:<sha>
-docker build --build-arg GIT_SHA=<sha> -t <frontend_repo_url>:<sha> ../../frontend && docker push <frontend_repo_url>:<sha>
+docker build --platform linux/amd64 --build-arg GIT_SHA=<sha> -t <backend_repo_url>:<sha> -t <backend_repo_url>:latest ../../backend  && docker push <backend_repo_url>:<sha> && docker push <backend_repo_url>:latest
+docker build --platform linux/amd64 --build-arg GIT_SHA=<sha> -t <frontend_repo_url>:<sha> -t <frontend_repo_url>:latest ../../frontend && docker push <frontend_repo_url>:<sha> && docker push <frontend_repo_url>:latest
+#     No Terraform apply is needed for an image-only change: run step 3, then
+#     aws ecs update-service --force-new-deployment on backend, worker, frontend.
 
-# 2. Set backend_image_tag / frontend_image_tag (workspace vars or -var) and re-apply
-terraform apply -var backend_image_tag=<sha> -var frontend_image_tag=<sha>
+# 1b. Automated deploy (JFrog): .github/workflows/deploy.yml builds on main-v2, pushes
+#     to JFrog, sets backend_image / frontend_image / jfrog_cd_* on the TFC workspace
+#     and applies. Tasks then pull from JFrog, so the workspace needs those variables
+#     BEFORE any apply of this Terraform (they have no defaults).
 
 # 3. Run DB migrations (one-off task) BEFORE the backend serves traffic.
 #    Needs AWS creds locally, so run from a machine with a same-account profile:

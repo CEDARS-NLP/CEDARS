@@ -1,0 +1,203 @@
+name: Build & Deploy
+
+# Deploys main-v2 to cedars-dev: test -> build images into JFrog -> point the TFC
+# workspace at them and apply. Same shape as CTDataHub's deploy.yml. Runs only on
+# the MSK repo (the public CEDARS-NLP copy has no JFrog/TFC secrets).
+
+on:
+  push:
+    branches: [main-v2]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "infra/cedars-v2/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+env:
+  JFROG_REGISTRY: mskcc.jfrog.io
+  JFROG_REPO: cedars-docker-dev-local
+  BASE_REGISTRY: mskcc.jfrog.io/cedars-docker-dev-virtual/library/
+
+concurrency:
+  group: deploy-cedars-dev
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    if: github.repository == 'MSK-Staging/CEDARS' && github.ref == 'refs/heads/main-v2'
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build ${{ matrix.image }}
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: backend
+            context: ./backend
+          - image: frontend
+            context: ./frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Login to JFrog
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.JFROG_REGISTRY }}
+          username: ${{ secrets.JF_USER }}
+          password: ${{ secrets.JF_ACCESS_TOKEN }}
+      - name: Build and push
+        run: |
+          IMAGE="${JFROG_REGISTRY}/${JFROG_REPO}/cedars-${{ matrix.image }}"
+          docker buildx build \
+            --platform linux/amd64 \
+            --build-arg BASE_REGISTRY="${BASE_REGISTRY}" \
+            --build-arg GIT_SHA="${{ github.sha }}" \
+            -t "${IMAGE}:${{ github.sha }}" \
+            -t "${IMAGE}:latest" \
+            --push \
+            ${{ matrix.context }}
+
+  deploy:
+    name: Deploy (dev)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: dev
+    env:
+      TFC_TOKEN: ${{ secrets.TF_API_TOKEN }}
+      TFC_ORG: mskcc
+      TFC_WORKSPACE: APM0004784-aws-research-us-east-1-ctdatahubpoc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get TFC workspace ID
+        id: ws
+        run: |
+          set -euo pipefail
+          WS_ID=$(curl -sf \
+            -H "Authorization: Bearer ${TFC_TOKEN}" \
+            -H "Content-Type: application/vnd.api+json" \
+            "https://app.terraform.io/api/v2/organizations/${TFC_ORG}/workspaces/${TFC_WORKSPACE}" \
+            | jq -r '.data.id')
+          [ -n "${WS_ID}" ] && [ "${WS_ID}" != "null" ] || { echo "Workspace not found"; exit 1; }
+          echo "id=${WS_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Terraform configuration version
+        id: cv
+        run: |
+          set -euo pipefail
+          WS_ID="${{ steps.ws.outputs.id }}"
+          TARBALL="$(mktemp -t tfc-config-XXXXXX.tar.gz)"
+          tar -czf "${TARBALL}" \
+            --exclude='.terraform' \
+            --exclude='.terraform.lock.hcl' \
+            --exclude='terraform.tfstate*' \
+            --exclude='*.tfvars' \
+            -C infra/cedars-v2 .
+
+          # auto-queue-runs:false; the run is created explicitly below.
+          CV_RESPONSE=$(curl -sf -X POST \
+            -H "Authorization: Bearer ${TFC_TOKEN}" \
+            -H "Content-Type: application/vnd.api+json" \
+            "https://app.terraform.io/api/v2/workspaces/${WS_ID}/configuration-versions" \
+            -d '{"data":{"type":"configuration-versions","attributes":{"auto-queue-runs":false}}}')
+          CV_ID=$(echo "${CV_RESPONSE}" | jq -r '.data.id')
+          UPLOAD_URL=$(echo "${CV_RESPONSE}" | jq -r '.data.attributes."upload-url"')
+          [ -n "${CV_ID}" ] && [ "${CV_ID}" != "null" ] || { echo "Failed to create configuration version"; exit 1; }
+
+          curl -sf -X PUT -H "Content-Type: application/octet-stream" \
+            --data-binary "@${TARBALL}" "${UPLOAD_URL}"
+
+          STATUS=""
+          for i in $(seq 1 30); do
+            STATUS=$(curl -sf -H "Authorization: Bearer ${TFC_TOKEN}" \
+              "https://app.terraform.io/api/v2/configuration-versions/${CV_ID}" \
+              | jq -r '.data.attributes.status')
+            echo "  CV status: ${STATUS}"
+            case "${STATUS}" in
+              uploaded) break ;;
+              errored) echo "Configuration version errored"; exit 1 ;;
+              *) sleep 2 ;;
+            esac
+          done
+          [ "${STATUS}" = "uploaded" ] || { echo "Timed out waiting for upload"; exit 1; }
+          rm -f "${TARBALL}"
+          echo "id=${CV_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Update image variables
+        env:
+          JFROG_PULL_USER: ${{ secrets.JF_USER }}
+          JFROG_PULL_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ github.sha }}"
+          WS_ID="${{ steps.ws.outputs.id }}"
+          BASE="${JFROG_REGISTRY}/${JFROG_REPO}"
+
+          update_var() {
+            local key="$1" value="$2" sensitive="${3:-false}"
+            VAR_ID=$(curl -sf -H "Authorization: Bearer ${TFC_TOKEN}" \
+              "https://app.terraform.io/api/v2/workspaces/${WS_ID}/vars" \
+              | jq -r ".data[] | select(.attributes.key == \"${key}\") | .id")
+            if [ -n "$VAR_ID" ] && [ "$VAR_ID" != "null" ]; then
+              PAYLOAD=$(jq -n --arg id "${VAR_ID}" --arg v "${value}" --argjson s "${sensitive}" \
+                '{data:{id:$id,type:"vars",attributes:{value:$v, sensitive:$s}}}')
+              curl -sf -X PATCH -H "Authorization: Bearer ${TFC_TOKEN}" \
+                -H "Content-Type: application/vnd.api+json" \
+                "https://app.terraform.io/api/v2/workspaces/${WS_ID}/vars/${VAR_ID}" \
+                -d "${PAYLOAD}" > /dev/null
+              verb=Updated
+            else
+              PAYLOAD=$(jq -n --arg k "${key}" --arg v "${value}" --argjson s "${sensitive}" \
+                '{data:{type:"vars",attributes:{key:$k, value:$v, category:"terraform", hcl:false, sensitive:$s}}}')
+              curl -sf -X POST -H "Authorization: Bearer ${TFC_TOKEN}" \
+                -H "Content-Type: application/vnd.api+json" \
+                "https://app.terraform.io/api/v2/workspaces/${WS_ID}/vars" \
+                -d "${PAYLOAD}" > /dev/null
+              verb=Created
+            fi
+            if [ "${sensitive}" = "true" ]; then echo "${verb} ${key} = <redacted>"; else echo "${verb} ${key} = ${value}"; fi
+          }
+
+          update_var "backend_image" "${BASE}/cedars-backend:${TAG}"
+          update_var "frontend_image" "${BASE}/cedars-frontend:${TAG}"
+          update_var "jfrog_cd_user" "$JFROG_PULL_USER"
+          update_var "jfrog_cd_token" "$JFROG_PULL_TOKEN" "true"
+
+      - name: Trigger TFC run
+        id: run
+        run: |
+          set -euo pipefail
+          RUN_RESPONSE=$(curl -s -X POST \
+            -H "Authorization: Bearer ${TFC_TOKEN}" \
+            -H "Content-Type: application/vnd.api+json" \
+            "https://app.terraform.io/api/v2/runs" \
+            -d "{\"data\":{\"type\":\"runs\",\"attributes\":{\"message\":\"Deploy ${{ github.sha }}\",\"auto-apply\":true},\"relationships\":{\"workspace\":{\"data\":{\"type\":\"workspaces\",\"id\":\"${{ steps.ws.outputs.id }}\"}},\"configuration-version\":{\"data\":{\"type\":\"configuration-versions\",\"id\":\"${{ steps.cv.outputs.id }}\"}}}}}")
+          RUN_ID=$(echo "${RUN_RESPONSE}" | jq -r '.data.id')
+          [ -n "${RUN_ID}" ] && [ "${RUN_ID}" != "null" ] || { echo "Failed to create run: ${RUN_RESPONSE}"; exit 1; }
+          echo "run_id=${RUN_ID}" >> "$GITHUB_OUTPUT"
+          echo "Triggered TFC run ${RUN_ID}"
+
+      - name: Wait for TFC run
+        run: |
+          RUN_ID="${{ steps.run.outputs.run_id }}"
+          while true; do
+            STATUS=$(curl -s -H "Authorization: Bearer ${TFC_TOKEN}" \
+              "https://app.terraform.io/api/v2/runs/${RUN_ID}" | jq -r '.data.attributes.status')
+            echo "  Status: ${STATUS}"
+            case "$STATUS" in
+              applied) echo "Deploy complete."; exit 0 ;;
+              planned_and_finished) echo "Deploy complete: no changes."; exit 0 ;;
+              errored|canceled|discarded|force_canceled) echo "Run failed: ${STATUS}"; exit 1 ;;
+              *) sleep 10 ;;
+            esac
+          done

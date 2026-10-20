@@ -28,8 +28,10 @@ task_role_arn    = "arn:aws:iam::180294205688:role/bedrockServiceAccess-cedars-v
 # In an account where you hold full IAM rights, instead set both create_*=true.
 
 # ---- Image tags (set to the git SHA you pushed to ECR) ----
-backend_image_tag  = "latest"
-frontend_image_tag = "latest"
+backend_image  = "mskcc.jfrog.io/cedars-docker-dev-local/cedars-backend:latest"
+frontend_image = "mskcc.jfrog.io/cedars-docker-dev-local/cedars-frontend:latest"
+jfrog_cd_user  = "cd-jfrog-APM0004784@mskcc.org"
+# jfrog_cd_token: sensitive workspace variable only, never in a file
 
 # ---- Optional overrides ----
 # redis_ha_enabled       = true    # remove queue SPOF for production

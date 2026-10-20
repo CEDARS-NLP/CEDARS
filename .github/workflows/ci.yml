@@ -7,8 +7,9 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, feature/v2-platform]
+    branches: [main, main-v2, feature/v2-platform]
   merge_group:
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
