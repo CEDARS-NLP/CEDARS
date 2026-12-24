@@ -82,8 +82,10 @@ def create_app() -> FastAPI:
     application.include_router(audit_router)
 
     from app.annotations.ws import prediction_job_ws
+    from app.pipeline.ws import pipeline_run_ws
 
     application.websocket("/ws/projects/{project_id}/jobs/{job_id}")(prediction_job_ws)
+    application.websocket("/ws/projects/{project_id}/pipeline/{run_id}")(pipeline_run_ws)
 
     @application.get("/api/v1/health")
     async def health_check():

@@ -10,6 +10,43 @@ from app.connectors.models import Note
 from app.pipeline.models import Evidence
 
 
+def _serialize_annotation(annotation: Annotation) -> dict:
+    """Serialize an Annotation to a dict matching AnnotationForReview shape."""
+    return {
+        "id": annotation.id,
+        "patient_id": annotation.patient_id,
+        "predicted_label": annotation.predicted_label,
+        "predicted_score": annotation.predicted_score,
+        "predicted_reasoning": annotation.predicted_reasoning,
+        "review_status": annotation.review_status.value
+        if isinstance(annotation.review_status, ReviewStatus)
+        else annotation.review_status,
+    }
+
+
+async def _fetch_evidence(session: AsyncSession, patient_task_id: int) -> list[dict]:
+    """Fetch evidence records with joined note data for a patient task."""
+    ev_result = await session.execute(
+        select(Evidence, Note)
+        .outerjoin(Note, Evidence.note_id == Note.id)
+        .where(Evidence.patient_task_id == patient_task_id)
+    )
+    evidence_list: list[dict] = []
+    for evidence, note in ev_result.all():
+        evidence_list.append({
+            "note_id": evidence.note_id,
+            "note_text_id": note.text_id if note else None,
+            "note_date": str(note.note_date) if note and note.note_date else None,
+            "text": evidence.text,
+            "start_pos": evidence.start_pos,
+            "end_pos": evidence.end_pos,
+            "match_source": evidence.match_source,
+            "match_pattern": evidence.match_pattern,
+            "full_note_text": note.text if note else None,
+        })
+    return evidence_list
+
+
 async def get_review_progress(session: AsyncSession, run_id: str) -> dict:
     """Count annotations by review_status for a pipeline run.
 
@@ -40,14 +77,41 @@ async def get_review_progress(session: AsyncSession, run_id: str) -> dict:
     }
 
 
+async def list_annotations_for_review(session: AsyncSession, run_id: str) -> list[dict]:
+    """Return all annotations for a pipeline run, ordered by patient_id."""
+    result = await session.execute(
+        select(Annotation)
+        .where(Annotation.pipeline_run_id == run_id)
+        .order_by(Annotation.patient_id, Annotation.created_at)
+    )
+    return [_serialize_annotation(a) for a in result.scalars().all()]
+
+
+async def get_annotation_detail(session: AsyncSession, annotation_id: str) -> dict | None:
+    """Get full detail for a single annotation including evidence and note text."""
+    ann_result = await session.execute(
+        select(Annotation).where(Annotation.id == annotation_id)
+    )
+    annotation = ann_result.scalar_one_or_none()
+    if annotation is None:
+        return None
+
+    evidence_list: list[dict] = []
+    if annotation.patient_task_id is not None:
+        evidence_list = await _fetch_evidence(session, annotation.patient_task_id)
+
+    return {
+        "annotation": _serialize_annotation(annotation),
+        "evidence": evidence_list,
+    }
+
+
 async def get_next_for_review(session: AsyncSession, run_id: str) -> dict | None:
     """Find the next PENDING annotation for a pipeline run.
 
-    Ordered by created_at ascending. Joins with Evidence (via patient_task_id)
-    and Note (for text/text_id/note_date). Returns dict matching
+    Ordered by created_at ascending. Returns dict matching
     ReviewNextResponse shape, or None if all reviewed.
     """
-    # Get next pending annotation
     ann_result = await session.execute(
         select(Annotation)
         .where(
@@ -61,42 +125,14 @@ async def get_next_for_review(session: AsyncSession, run_id: str) -> dict | None
     if annotation is None:
         return None
 
-    # Get evidence records via patient_task_id
     evidence_list: list[dict] = []
     if annotation.patient_task_id is not None:
-        ev_result = await session.execute(
-            select(Evidence, Note)
-            .outerjoin(Note, Evidence.note_id == Note.id)
-            .where(Evidence.patient_task_id == annotation.patient_task_id)
-        )
-        for evidence, note in ev_result.all():
-            ev_dict: dict = {
-                "note_id": evidence.note_id,
-                "note_text_id": note.text_id if note else None,
-                "note_date": str(note.note_date) if note and note.note_date else None,
-                "text": evidence.text,
-                "start_pos": evidence.start_pos,
-                "end_pos": evidence.end_pos,
-                "match_source": evidence.match_source,
-                "match_pattern": evidence.match_pattern,
-                "full_note_text": note.text if note else None,
-            }
-            evidence_list.append(ev_dict)
+        evidence_list = await _fetch_evidence(session, annotation.patient_task_id)
 
-    # Get progress
     progress = await get_review_progress(session, run_id)
 
     return {
-        "annotation": {
-            "id": annotation.id,
-            "patient_id": annotation.patient_id,
-            "predicted_label": annotation.predicted_label,
-            "predicted_score": annotation.predicted_score,
-            "predicted_reasoning": annotation.predicted_reasoning,
-            "review_status": annotation.review_status.value
-            if isinstance(annotation.review_status, ReviewStatus)
-            else annotation.review_status,
-        },
+        "annotation": _serialize_annotation(annotation),
         "evidence": evidence_list,
         "progress": progress,
     }

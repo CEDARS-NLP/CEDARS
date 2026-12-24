@@ -12,14 +12,14 @@ class ReviewStatus(str, enum.Enum):
     """Review status for an annotation."""
 
     # New pipeline statuses
-    PENDING = "pending"
-    CONFIRMED = "confirmed"
-    REJECTED = "rejected"
-    SKIPPED = "skipped"
+    PENDING = "PENDING"
+    CONFIRMED = "CONFIRMED"
+    REJECTED = "REJECTED"
 
     # Legacy statuses (kept for backward compat with existing data)
-    UNREVIEWED = "unreviewed"
-    REVIEWED = "reviewed"
+    UNREVIEWED = "UNREVIEWED"
+    REVIEWED = "REVIEWED"
+    SKIPPED = "SKIPPED"
 
 
 class Annotation(SQLModel, table=True):
