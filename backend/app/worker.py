@@ -50,8 +50,23 @@ async def run_export_job(ctx: dict, project_id: str, job_db_id: str) -> dict:
     return {"status": "not_implemented"}
 
 
+async def _startup(ctx: dict) -> None:
+    """Import all models so SQLModel metadata has all tables registered."""
+    import app.auth.models  # noqa: F401
+    import app.projects.models  # noqa: F401
+    import app.connectors.models  # noqa: F401
+    import app.predictors.models  # noqa: F401
+    import app.nlp.models  # noqa: F401
+    import app.annotations.models  # noqa: F401
+    import app.evaluation.models  # noqa: F401
+    import app.jobs.models  # noqa: F401
+    import app.audit.models  # noqa: F401
+    import app.pipeline.models  # noqa: F401
+
+
 class WorkerSettings:
     functions = [run_nlp_job, run_prediction_job, run_pipeline_job, run_export_job]
+    on_startup = _startup
     redis_settings = parse_redis_settings()
     max_jobs = 10
     job_timeout = 3600

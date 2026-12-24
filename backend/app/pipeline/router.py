@@ -7,6 +7,7 @@ from app.auth.models import User
 from app.common.database import get_session
 from app.dependencies import require_project_role
 from app.pipeline.schemas import (
+    AnnotationForReview,
     CommitEventConfigRequest,
     CreateEventConfigRequest,
     EventConfigResponse,
@@ -372,6 +373,34 @@ async def retry_stalled_endpoint(
 
 
 # ── Review ──────────────────────────────────────────────────────
+
+
+@router.get("/runs/{run_id}/review/annotations", response_model=list[AnnotationForReview])
+async def list_annotations_for_review_endpoint(
+    project_id: str,
+    run_id: str,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(require_project_role("admin", "annotator", "viewer")),
+):
+    from app.pipeline.review_service import list_annotations_for_review
+
+    return await list_annotations_for_review(session, run_id)
+
+
+@router.get("/runs/{run_id}/review/annotations/{annotation_id}")
+async def get_annotation_detail_endpoint(
+    project_id: str,
+    run_id: str,
+    annotation_id: str,
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(require_project_role("admin", "annotator", "viewer")),
+):
+    from app.pipeline.review_service import get_annotation_detail
+
+    result = await get_annotation_detail(session, annotation_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="Annotation not found")
+    return result
 
 
 @router.get("/runs/{run_id}/review/progress", response_model=ReviewProgress)

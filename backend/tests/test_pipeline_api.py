@@ -404,3 +404,143 @@ class TestPipelineRun:
         tasks = resp.json()
         assert len(tasks) > 0
         assert all("status" in t for t in tasks)
+
+    async def test_get_single_task(self, client):
+        await register_and_login(client)
+        pid = await create_project(client)
+        await _ingest_test_data(client, pid)
+        eid = (await client.post(
+            f"/api/v1/projects/{pid}/pipeline/events", json=EVENT_CONFIG_BODY
+        )).json()["id"]
+
+        with patch("litellm.acompletion", new_callable=AsyncMock) as mock_llm:
+            mock_llm.side_effect = _mock_classify_response()
+            run_resp = await client.post(
+                f"/api/v1/projects/{pid}/pipeline/events/{eid}/run-sample",
+                json={"sample_size": 2},
+            )
+            run_id = run_resp.json()["id"]
+            await asyncio.sleep(1)
+
+        # Get task list, then fetch single task
+        tasks_resp = await client.get(
+            f"/api/v1/projects/{pid}/pipeline/runs/{run_id}/tasks"
+        )
+        task_id = tasks_resp.json()[0]["id"]
+
+        resp = await client.get(
+            f"/api/v1/projects/{pid}/pipeline/runs/{run_id}/tasks/{task_id}"
+        )
+        assert resp.status_code == 200
+        assert resp.json()["id"] == task_id
+
+    async def test_get_task_not_found(self, client):
+        await register_and_login(client)
+        pid = await create_project(client)
+        await _ingest_test_data(client, pid)
+        eid = (await client.post(
+            f"/api/v1/projects/{pid}/pipeline/events", json=EVENT_CONFIG_BODY
+        )).json()["id"]
+
+        with patch("litellm.acompletion", new_callable=AsyncMock) as mock_llm:
+            mock_llm.side_effect = _mock_classify_response()
+            run_resp = await client.post(
+                f"/api/v1/projects/{pid}/pipeline/events/{eid}/run-sample",
+                json={"sample_size": 1},
+            )
+            run_id = run_resp.json()["id"]
+            await asyncio.sleep(0.5)
+
+        resp = await client.get(
+            f"/api/v1/projects/{pid}/pipeline/runs/{run_id}/tasks/999999"
+        )
+        assert resp.status_code == 404
+
+
+class TestPipelineMetrics:
+    async def test_metrics_no_reviews(self, client):
+        """Metrics endpoint returns zeros when no annotations reviewed."""
+        await register_and_login(client)
+        pid = await create_project(client)
+        await _ingest_test_data(client, pid)
+        eid = (await client.post(
+            f"/api/v1/projects/{pid}/pipeline/events", json=EVENT_CONFIG_BODY
+        )).json()["id"]
+
+        with patch("litellm.acompletion", new_callable=AsyncMock) as mock_llm:
+            mock_llm.side_effect = _mock_classify_response()
+            run_resp = await client.post(
+                f"/api/v1/projects/{pid}/pipeline/events/{eid}/run-sample",
+                json={"sample_size": 2},
+            )
+            run_id = run_resp.json()["id"]
+            await asyncio.sleep(1)
+
+        resp = await client.get(
+            f"/api/v1/projects/{pid}/pipeline/runs/{run_id}/metrics"
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total_reviewed"] == 0
+        assert data["precision"] is None
+
+    async def test_metrics_run_not_found(self, client):
+        await register_and_login(client)
+        pid = await create_project(client)
+
+        resp = await client.get(
+            f"/api/v1/projects/{pid}/pipeline/runs/nonexistent/metrics"
+        )
+        assert resp.status_code == 404
+
+    async def test_commit_with_threshold(self, client):
+        """Commit endpoint accepts optional confidence_threshold."""
+        await register_and_login(client)
+        pid = await create_project(client)
+
+        create_resp = await client.post(
+            f"/api/v1/projects/{pid}/pipeline/events", json=EVENT_CONFIG_BODY
+        )
+        eid = create_resp.json()["id"]
+
+        resp = await client.post(
+            f"/api/v1/projects/{pid}/pipeline/events/{eid}/commit",
+            json={"confidence_threshold": 0.85},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["is_committed"] is True
+        assert resp.json()["confidence_threshold"] == 0.85
+
+    async def test_retry_stalled(self, client):
+        """Retry-stalled endpoint returns retried count."""
+        await register_and_login(client)
+        pid = await create_project(client)
+        await _ingest_test_data(client, pid)
+        eid = (await client.post(
+            f"/api/v1/projects/{pid}/pipeline/events", json=EVENT_CONFIG_BODY
+        )).json()["id"]
+
+        with patch("litellm.acompletion", new_callable=AsyncMock) as mock_llm:
+            mock_llm.side_effect = _mock_classify_response()
+            run_resp = await client.post(
+                f"/api/v1/projects/{pid}/pipeline/events/{eid}/run-sample",
+                json={"sample_size": 1},
+            )
+            run_id = run_resp.json()["id"]
+            await asyncio.sleep(0.5)
+
+        # No tasks should be stalled (just created)
+        resp = await client.post(
+            f"/api/v1/projects/{pid}/pipeline/runs/{run_id}/retry-stalled"
+        )
+        assert resp.status_code == 200
+        assert resp.json()["retried_count"] == 0
+
+    async def test_retry_stalled_not_found(self, client):
+        await register_and_login(client)
+        pid = await create_project(client)
+
+        resp = await client.post(
+            f"/api/v1/projects/{pid}/pipeline/runs/nonexistent/retry-stalled"
+        )
+        assert resp.status_code == 404

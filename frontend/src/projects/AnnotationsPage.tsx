@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useParams } from "react-router-dom";
 import WorkflowBreadcrumb from "@/components/WorkflowBreadcrumb";
+import NoteViewerShared, { type NoteViewerContext, type NoteSegment } from "@/components/NoteViewer";
+import ReviewStatusStrip from "@/components/ReviewStatusStrip";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
@@ -180,7 +182,7 @@ function CollapsibleSection({
   );
 }
 
-// ── Note Context Viewer ─────────────────────────────────────────
+// ── Note Context Viewer (delegates to shared NoteViewer) ────────
 
 function NoteViewer({
   context,
@@ -189,42 +191,21 @@ function NoteViewer({
   context: NoteContext;
   targetSentenceId: string;
 }) {
-  const targetRef = useRef<HTMLSpanElement>(null);
-
-  useEffect(() => {
-    targetRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [targetSentenceId]);
-
-  return (
-    <div
-      className="max-h-72 overflow-y-auto text-[15px] leading-relaxed"
-      style={{ fontFamily: "Georgia, 'Times New Roman', serif" }}
-      role="region"
-      aria-label="Clinical note context"
-    >
-      {context.sentences.map((sent) => {
-        const isTarget = sent.id === targetSentenceId;
-        const isOtherTarget = sent.is_target && !isTarget;
-
-        return (
-          <span
-            key={sent.id}
-            ref={isTarget ? targetRef : undefined}
-            className={
-              isTarget
-                ? "rounded-sm bg-accent/20 px-0.5 font-medium text-foreground outline outline-2 outline-accent/50"
-                : isOtherTarget
-                  ? "text-foreground/60 underline decoration-accent/40 decoration-1 underline-offset-2"
-                  : "text-foreground/40"
-            }
-            aria-current={isTarget ? "true" : undefined}
-          >
-            {sent.text}{" "}
-          </span>
-        );
-      })}
-    </div>
-  );
+  const adapted: NoteViewerContext = {
+    note_id: context.note_id,
+    text: context.text,
+    text_id: context.text_id,
+    note_date: context.note_date,
+    segments: context.sentences.map((s) => ({
+      id: s.id,
+      text: s.text,
+      start_pos: s.start_pos,
+      end_pos: s.end_pos,
+      is_target: s.id === targetSentenceId,
+      is_other_target: s.is_target && s.id !== targetSentenceId,
+    })),
+  };
+  return <NoteViewerShared context={adapted} targetId={targetSentenceId} />;
 }
 
 // ── Loading Skeleton ────────────────────────────────────────────
@@ -289,7 +270,7 @@ function ShortcutsOverlay({ onClose }: { onClose: () => void }) {
   );
 }
 
-// ── Annotation Status Strip ─────────────────────────────────────
+// ── Annotation Status Strip (uses shared ReviewStatusStrip) ─────
 
 function AnnotationStatusStrip({
   annotations,
@@ -301,33 +282,11 @@ function AnnotationStatusStrip({
   onNavigate: (index: number) => void;
 }) {
   return (
-    <div
-      className="flex flex-wrap gap-1 rounded-md border border-border bg-muted/50 px-3 py-2"
-      role="navigation"
-      aria-label="Annotation status overview"
-    >
-      {annotations.map((ann, i) => {
-        const isCurrent = i === currentIndex;
-        const colorClass =
-          ann.review_status === "reviewed"
-            ? "bg-emerald-500"
-            : ann.review_status === "skipped"
-              ? "bg-muted-foreground/40"
-              : "bg-amber-400";
-
-        return (
-          <button
-            key={ann.id}
-            onClick={() => onNavigate(i)}
-            className={`h-3 w-3 rounded-full transition-all ${colorClass} ${
-              isCurrent ? "ring-2 ring-accent ring-offset-1 ring-offset-background" : "hover:ring-1 hover:ring-border"
-            }`}
-            aria-label={`Annotation ${i + 1}: ${ann.review_status}`}
-            aria-current={isCurrent ? "true" : undefined}
-          />
-        );
-      })}
-    </div>
+    <ReviewStatusStrip
+      items={annotations}
+      currentIndex={currentIndex}
+      onNavigate={onNavigate}
+    />
   );
 }
 
